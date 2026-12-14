@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+modprobe phy_qcom_snps_femto_v2
+modprobe libcomposite
+modprobe usb_f_ncm
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+g=/sys/kernel/config/usb_gadget/cmi-community
+cidr=192.0.2.1/30
+product='cmi Linux'
+if [ -s /etc/cmi-root-id ] && grep -qx ID=fedora /usr/lib/os-release; then
+    g=/sys/kernel/config/usb_gadget/cmi
+    cidr=172.16.42.1/30
+    product='cmi Fedora USB network'
+fi
+mkdir -p "$g"
+if [ -z "$(cat "$g/UDC")" ]; then
+    echo 0x1d6b > "$g/idVendor"
+    echo 0x0104 > "$g/idProduct"
+    mkdir -p "$g/strings/0x409" "$g/configs/c.1" "$g/functions/ncm.usb0"
+    echo "$product" > "$g/strings/0x409/product"
+    if [ "$g" = /sys/kernel/config/usb_gadget/cmi ]; then
+        # NetworkManager excludes dev_addr in 10-cmi-usb.conf.
+        echo '02:43:4d:49:00:01' > "$g/functions/ncm.usb0/dev_addr"
+        echo '02:43:4d:49:00:02' > "$g/functions/ncm.usb0/host_addr"
+    fi
+    test -L "$g/configs/c.1/ncm.usb0" || ln -s "$g/functions/ncm.usb0" "$g/configs/c.1/"
+    n=0
+    while [ -z "$(ls /sys/class/udc)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done
+    set -- /sys/class/udc/*
+    test "$#" -eq 1 && test -e "$1"
+    echo "${1##*/}" > "$g/UDC"
+fi
+nic=$(cat "$g/functions/ncm.usb0/ifname")
+ip address replace "${CMI_USB_CIDR:-$cidr}" dev "$nic"
+ip link set "$nic" up

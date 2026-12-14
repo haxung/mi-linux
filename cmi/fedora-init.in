@@ -1,0 +1,48 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# Mount the verified Fedora Server subdirectory on cmi userdata.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+bb=/bin/busybox
+$bb mount -t devtmpfs devtmpfs /dev
+$bb mount -t sysfs sysfs /sys
+$bb mount -t proc proc /proc
+$bb mount -t tmpfs -o mode=0755 tmpfs /run
+$bb mkdir -p /cmi-backing /sysroot
+start_root() {
+    for old in 1d84000.ufshc 1d87000.ufsphy_mem; do
+        p=/sys/bus/platform/devices/$old
+        [ ! -L "$p/driver" ] || return 1
+        [ -f "$p/driver_override" ] || return 1
+        echo cmi-skip-vendor > "$p/driver_override" || return 1
+    done
+    for mod in phy-qcom-qmp-ufs ufs-qcom; do
+        $bb insmod "/usr/lib/cmi-storage/$mod.ko" || return 1
+    done
+    count=0
+    while ! $bb grep -qx PARTNAME=userdata /sys/class/block/sda34/uevent 2>/dev/null; do
+        count=$((count+1)); [ "$count" -lt 30 ] || return 1
+        $bb sleep 1
+    done
+    $bb blkid /dev/sda34 | $bb grep -Fq ' UUID="@ROOT_UUID@"' || return 1
+    $bb mount -t ext4 -o rw /dev/sda34 /cmi-backing || return 1
+    target=/cmi-backing/srv/@ROOT_ID@
+    $bb grep -Fxq @ROOT_ID@ "$target/etc/cmi-root-id" || return 1
+    $bb grep -qx ID=fedora "$target/usr/lib/os-release" || return 1
+    [ -x "$target/usr/lib/systemd/systemd" ] || return 1
+    $bb mount -o bind "$target" /sysroot || return 1
+    $bb umount /cmi-backing || return 1
+    echo fedora45 > /run/cmi-boot-build
+    $bb cat /proc/sys/kernel/random/boot_id >> /sysroot/var/log/cmi-fit-arrivals
+    $bb sync
+    mods=/sysroot/usr/lib/modules/@KREL@/kernel
+    for m in i2c/algos/i2c-algo-bit.ko i2c/busses/i2c-gpio.ko power/supply/cmi_charge.ko; do
+        $bb insmod "$mods/drivers/$m" || echo "cmi: load $m failed" >/dev/kmsg
+    done
+    for m in dev proc sys run; do
+        $bb mount -o move "/$m" "/sysroot/$m" || return 1
+    done
+    exec /bin/busybox switch_root /sysroot /usr/lib/systemd/systemd
+}
+start_root
+echo "Fedora root unavailable; use original FASTBOOT for recovery" >/dev/kmsg
+while :; do $bb sleep 60; done

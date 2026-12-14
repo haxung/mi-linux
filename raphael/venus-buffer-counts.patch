@@ -1,0 +1,73 @@
+--- a/drivers/media/platform/qcom/venus/helpers.c
++++ b/drivers/media/platform/qcom/venus/helpers.c
+@@ -577,9 +577,7 @@
+ 	const struct hfi_buffer_requirements *req;
+ 	struct vb2_queue *q = v4l2_m2m_get_vq(inst->m2m_ctx, type);
+ 	struct vb2_buffer *vb;
+-	struct hfi_buffer_requirements counts;
+ 	unsigned int count, minimum, i;
+-	u32 min_fw, min_host;
+ 
+ 	req = intbufs_find_req(snapshot, V4L2_TYPE_IS_OUTPUT(type) ?
+ 			       HFI_BUFFER_INPUT : HFI_BUFFER_OUTPUT);
+@@ -590,16 +588,13 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	counts = *req;
+ 	count = vb2_get_num_buffers(q);
+-	min_fw = hfi_bufreq_get_count_min(&counts, HFI_VERSION_4XX);
+-	min_host = hfi_bufreq_get_count_min_host(&counts, HFI_VERSION_4XX);
+-	minimum = max3(req->count_actual, min_fw, min_host);
++	minimum = venus_iris1_enc_min_buffers(req);
+ 	if (!req->size || !minimum || count < minimum) {
+ 		dev_err(inst->core->dev,
+-			"IRIS1 queue contract type=%u hfi=%#x size=%u count=%u actual=%u min=%u host=%u\n",
++			"IRIS1 queue contract type=%u hfi=%#x size=%u count=%u actual=%u min=%u\n",
+ 			type, req->type, req->size, count, req->count_actual,
+-			min_fw, min_host);
++			hfi_bufreq_get_count_min(req, HFI_VERSION_4XX));
+ 		return -EINVAL;
+ 	}
+ 
+--- a/drivers/media/platform/qcom/venus/hfi_helper.h
++++ b/drivers/media/platform/qcom/venus/hfi_helper.h
+@@ -1213,7 +1213,7 @@
+ 	return req->hold_count;
+ };
+ 
+-static inline u32 hfi_bufreq_get_count_min(struct hfi_buffer_requirements *req,
++static inline u32 hfi_bufreq_get_count_min(const struct hfi_buffer_requirements *req,
+ 					   u32 ver)
+ {
+ 	if (ver == HFI_VERSION_4XX)
+@@ -1222,6 +1222,16 @@
+ 	return req->count_min;
+ };
+ 
++/*
++ * IRIS1 reports the host minimum as 1024 on some sessions, even after
++ * acknowledging the actual count supplied by VB2. The host owns this
++ * minimum. Use the firmware minimum and actual count for both snapshots.
++ */
++static inline u32 venus_iris1_enc_min_buffers(const struct hfi_buffer_requirements *req)
++{
++	return max(req->count_actual, hfi_bufreq_get_count_min(req, HFI_VERSION_4XX));
++}
++
+ static inline u32 hfi_bufreq_get_count_min_host(struct hfi_buffer_requirements *req,
+ 						u32 ver)
+ {
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -1319,9 +1319,7 @@
+ 	if (ret)
+ 		goto unlock;
+ 
+-	minimum = max3(req.count_actual,
+-		       hfi_bufreq_get_count_min(&req, HFI_VERSION_4XX),
+-		       hfi_bufreq_get_count_min_host(&req, HFI_VERSION_4XX));
++	minimum = venus_iris1_enc_min_buffers(&req);
+ 	if (!req.size || !minimum || minimum > q->max_num_buffers) {
+ 		ret = -EINVAL;
+ 		goto unlock;

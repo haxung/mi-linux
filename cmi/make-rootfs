@@ -1,0 +1,65 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+repo=$(cd "$(dirname "$0")" && pwd)
+fedora=no
+if [[ ${1:-} = --fedora-subdir ]]; then
+    [[ $# = 5 || $# = 6 ]] || { echo "Usage: $0 --fedora-subdir UUID ROOT-ID LAYOUT NEW.ext4 [7.3.y]" >&2; exit 2; }
+    fedora=yes
+    uuid=$2
+    id=$3
+    root=$(realpath -e "$4")
+    output=$5
+    release=${6:-7.3.7}
+    [[ $uuid =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $id =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$ ]]
+    [[ $release =~ ^7\.3\.[0-9]+$ && $root != / && ! -e $output && ! -L $output ]]
+    # Only package the intended staged root, never adjacent userdata directories.
+    shopt -s dotglob nullglob
+    top=("$root"/*)
+    roots=("$root"/srv/*)
+    [[ ${#top[@]} = 1 && ${top[0]} = "$root/srv" && ! -L "$root/srv" ]]
+    [[ ${#roots[@]} = 1 && ${roots[0]} = "$root/srv/$id" && -d ${roots[0]} && ! -L ${roots[0]} ]]
+    [[ $(realpath -m "$output") != "$root/"* ]]
+    findmnt --json --list -o TARGET | python3 -c '
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+if any(root in Path(fs["target"]).parents for fs in json.load(sys.stdin)["filesystems"]):
+    sys.exit("Unmount filesystems below the staged layout before packing")
+' "$root"
+    fs_args=(-U "$uuid" -m 1)
+    size=4G
+else
+    root=$(realpath "${1:?newly provisioned ARM64 root tree}")
+    install=$(realpath "${2:?kernel install directory containing lib/modules}")
+    output=$3
+    release=${4:-7.3.7}
+    [[ $# -le 4 && $release =~ ^7\.3\.[0-9]+$ ]]
+    [[ $EUID = 0 && $root != / && ! -e $output && ! -L $output ]]
+    [[ -d $root/etc && -d $root/usr && -d $install/lib/modules/$release/kernel ]]
+    # Never follow an absolute symlink in a staged root into the build host.
+    lib=$root/lib
+    if [[ -L $lib ]]; then
+        [[ $(readlink "$lib") = usr/lib || $(readlink "$lib") = /usr/lib ]]
+        lib=$root/usr/lib
+    fi
+    [[ $(realpath "$lib") = "$root/"* && $(realpath -m "$lib/modules") = "$root/"* ]]
+    [[ $(realpath "$root/etc") = "$root/etc" && ! -e "$root/etc/cmi-community-root" && ! -L "$root/etc/cmi-community-root" ]]
+    [[ ! -e $lib/modules/$release && ! -L $lib/modules/$release ]]
+    mkdir -p "$lib/modules"
+    cp -a "$install/lib/modules/$release" "$lib/modules/"
+    touch "$root/etc/cmi-community-root"
+    fs_args=(-L cmi-linux)
+    kib=$(du -skx "$root" | cut -f1)
+    size="$(( kib * 2 + 524288 ))K"
+fi
+tmp=$(mktemp "$(dirname "$output")/.cmi-ext4.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+truncate -s "$size" "$tmp"
+mkfs.ext4 -q -b 4096 "${fs_args[@]}" -d "$root" "$tmp"
+e2fsck -fn "$tmp"
+if [[ $fedora = yes ]]; then
+    "$repo/check-rootfs" "$tmp" --fedora-subdir "$uuid" "$id" --kernel-release "$release"
+fi
+ln -T -- "$tmp" "$output"
+sha256sum "$output"

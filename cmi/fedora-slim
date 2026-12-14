@@ -1,0 +1,66 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+export LC_ALL=C
+
+case ${1:-check} in
+    check|apply|manifest|clean-packagekit) action=${1:-check} ;;
+    *) echo "Usage: $0 [check|apply|manifest|clean-packagekit]" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || exit 2
+grep -qx ID=fedora /usr/lib/os-release && grep -qx VERSION_ID=45 /usr/lib/os-release &&
+    [[ -s /etc/cmi-root-id && $(rpm --eval '%{_arch}') = aarch64 ]] ||
+    { echo "Expected a provisioned cmi Fedora 45 aarch64 root" >&2; exit 1; }
+
+if [[ $action = manifest ]]; then
+    rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort
+    exit
+fi
+
+if [[ $action = clean-packagekit ]]; then
+    cache=/var/cache/PackageKit/45/metadata
+    [[ -e $cache ]] || exit 0
+    [[ $(realpath -e "$cache") = "$cache" ]] || { echo "Unexpected cache path" >&2; exit 1; }
+    exec 9<"$cache"
+    flock -xn 9 || { echo "Cache cleanup already running" >&2; exit 1; }
+    shopt -s dotglob nullglob
+    repos=("$cache"/*)
+    (( ${#repos[@]} )) || { echo "No PackageKit repository metadata to clean."; exit 0; }
+    [[ $EUID = 0 && $(systemctl show -p ActiveState --value packagekit.service) = inactive &&
+       $(systemctl show -p UnitFileState --value packagekit.service) = static ]] ||
+        { echo "Expected root and an inactive, unmasked PackageKit service" >&2; exit 1; }
+    for repo in "${repos[@]}"; do
+        [[ -d $repo && ! -L $repo && ${repo##*/} =~ ^(fedora|updates|fedora-cisco-openh264)-[0-9a-f]{16}$ ]] ||
+            { echo "Unexpected PackageKit cache entry" >&2; exit 1; }
+    done
+    mounts=$(findmnt -rn -o TARGET)
+    if awk -v p="$cache" '$0 == p || index($0, p "/") == 1 {found=1} END {exit !found}' <<< "$mounts"; then
+        echo "Mounted filesystem inside the cache" >&2; exit 1
+    fi
+    systemctl mask --runtime packagekit.service
+    trap 'systemctl unmask --runtime packagekit.service' EXIT
+    [[ $(systemctl show -p ActiveState --value packagekit.service) = inactive ]]
+    rpm_file=$(find "${repos[@]}" -xdev -iname '*.rpm' -print -quit)
+    [[ -z $rpm_file ]] || { echo "Found a cached RPM; keeping the cache" >&2; exit 1; }
+    find "${repos[@]}" -xdev -depth -delete
+    exit 0
+fi
+
+packages=(uboot-images-armv8 amd-gpu-firmware intel-gpu-firmware nvidia-gpu-firmware
+          intel-npu-firmware iwlwifi-mld-firmware iwlwifi-mvm-firmware)
+installed=$(rpm -qa --qf '%{NAME}\n')
+[[ -n $installed ]]
+remove=()
+for package in "${packages[@]}"; do
+    if grep -Fxq "$package" <<< "$installed"; then remove+=("$package"); fi
+done
+if (( ${#remove[@]} == 0 )); then
+    echo 'All seven packages are already absent.'
+    exit 0
+fi
+printf 'Selected installed packages:\n'
+printf '  %s\n' "${remove[@]}"
+rpm -e --test "${remove[@]}"
+if [[ $action = apply ]]; then
+    exec dnf5 --cacheonly --disable-repo='*' --setopt=assumeyes=False remove --no-autoremove "${remove[@]}"
+fi

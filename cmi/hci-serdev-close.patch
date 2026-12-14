@@ -1,0 +1,19 @@
+--- a/drivers/bluetooth/hci_serdev.c
++++ b/drivers/bluetooth/hci_serdev.c
+@@ -399,7 +399,6 @@
+ 	cancel_work_sync(&hu->init_ready);
+ 	if (test_bit(HCI_UART_REGISTERED, &hu->flags))
+ 		hci_unregister_dev(hdev);
+-	hci_free_dev(hdev);
+ 
+ 	cancel_work_sync(&hu->write_work);
+ 
+@@ -409,6 +408,8 @@
+ 		clear_bit(HCI_UART_PROTO_READY, &hu->flags);
+ 		serdev_device_close(hu->serdev);
+ 	}
++	/* Protocol close and the serial callbacks still use the HCI device. */
++	hci_free_dev(hdev);
+ 	percpu_free_rwsem(&hu->proto_lock);
+ }
+ EXPORT_SYMBOL_GPL(hci_uart_unregister_device);

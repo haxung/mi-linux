@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+// cmi J2 uses SM8250 EPSS domains 0/1/2 for CPUs 0-3/4-6/7.
+// Per-core idle parameters follow the stock rail-pc levels and Linux sm8250.dtsi.
+&{/soc/qcom,cpufreq-hw} {
+	compatible = "qcom,sm8250-cpufreq-epss", "qcom,cpufreq-epss";
+	clocks = <&{/soc/rsc@18200000/clock-controller} 0>,
+		 <&{/soc/clock-controller@100000} 0>;
+	#freq-domain-cells = <1>;
+	#clock-cells = <1>;
+	interrupt-parent = <&{/soc/interrupt-controller@17a00000}>;
+	interrupt-names = "dcvsh-irq-0", "dcvsh-irq-1", "dcvsh-irq-2";
+};
+
+&{/cpus} {
+	idle-states {
+		entry-method = "psci";
+
+		cmi_silver_pc: cpu-sleep-0-0 {
+			compatible = "arm,idle-state";
+			idle-state-name = "silver-rail-power-collapse";
+			arm,psci-suspend-param = <0x40000004>;
+			entry-latency-us = <360>;
+			exit-latency-us = <531>;
+			min-residency-us = <3934>;
+			local-timer-stop;
+		};
+
+		cmi_gold_pc: cpu-sleep-1-0 {
+			compatible = "arm,idle-state";
+			idle-state-name = "gold-rail-power-collapse";
+			arm,psci-suspend-param = <0x40000004>;
+			entry-latency-us = <702>;
+			exit-latency-us = <1061>;
+			min-residency-us = <4488>;
+			local-timer-stop;
+		};
+	};
+};
+
+&{/cpus/cpu@0} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 0>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 0>;
+	cpu-idle-states = <&cmi_silver_pc>;
+};
+
+&{/cpus/cpu@100} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 0>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 0>;
+	cpu-idle-states = <&cmi_silver_pc>;
+};
+
+&{/cpus/cpu@200} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 0>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 0>;
+	cpu-idle-states = <&cmi_silver_pc>;
+};
+
+&{/cpus/cpu@300} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 0>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 0>;
+	cpu-idle-states = <&cmi_silver_pc>;
+};
+
+&{/cpus/cpu@400} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 1>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 1>;
+	cpu-idle-states = <&cmi_gold_pc>;
+};
+
+&{/cpus/cpu@500} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 1>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 1>;
+	cpu-idle-states = <&cmi_gold_pc>;
+};
+
+&{/cpus/cpu@600} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 1>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 1>;
+	cpu-idle-states = <&cmi_gold_pc>;
+};
+
+&{/cpus/cpu@700} {
+	qcom,freq-domain = <&{/soc/qcom,cpufreq-hw} 2>;
+	clocks = <&{/soc/qcom,cpufreq-hw} 2>;
+	cpu-idle-states = <&cmi_gold_pc>;
+};

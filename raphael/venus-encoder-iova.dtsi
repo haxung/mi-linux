@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// SM8150 Venus firmware accepts encoder persist buffers in [0x01000000, 0x25800000).
+// Reserve the complement in the 32-bit IOVA space of the non-pixel context.
+&{/reserved-memory/venus-secure-nonpixel-iova} {
+    iommu-addresses = <&{/soc@0/video-codec@aa00000/secure-non-pixel} 0 0 0 0x01000000>,
+                      <&{/soc@0/video-codec@aa00000/secure-non-pixel} 0 0x25800000 0 0xda800000>;
+};

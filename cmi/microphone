@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Hooks for the J2 Fedora cmi-speakers service.
+set -eu
+[ -d /proc/device-tree/sound-cmi/wcd-capture-dai-link ] || exit 0
+case ${1-} in
+    load)
+        base=/usr/lib/modules/cmi-speakers-$(uname -r)
+        if [ -d "$base" ]; then
+            set -- -C "/usr/local/lib/cmi-speakers-$(uname -r)/modprobe.d" -d "$base"
+        else
+            set -- -C /dev/null
+        fi
+        for module in q6afe_clocks pinctrl_sm8250_lpass_lpi snd_soc_lpass_va_macro \
+                      snd_soc_lpass_rx_macro snd_soc_lpass_tx_macro \
+                      snd_soc_wcd938x soundwire_qcom; do
+            modprobe "$@" "$module"
+        done
+        ;;
+    route)
+        ctl() { amixer -q -c cmispeakers cset "name=$1" "$2"; }
+        # J2 handset-mic: ADC4/INP5 feeds DEC0 and ADC1 feeds DEC1.
+        ctl 'TX0 MODE' ADC_NORMAL
+        ctl 'TX3 MODE' ADC_NORMAL
+        ctl 'ADC4 MUX' INP5
+        for adc in ADC1 ADC4; do
+            ctl "$adc Volume" 6
+            ctl "$adc Switch" on
+            ctl "${adc}_MIXER Switch" on
+        done
+        ctl 'TX SMIC MUX0' ADC3
+        ctl 'TX SMIC MUX1' ADC0
+        for dec in 0 1; do
+            ctl "TX DEC$dec MUX" SWR_MIC
+            ctl "TX_AIF1_CAP Mixer DEC$dec" on
+        done
+        ctl 'MultiMedia2 Mixer TX_CODEC_DMA_TX_3' on
+        ;;
+    *) echo 'usage: microphone load|route' >&2; exit 2 ;;
+esac

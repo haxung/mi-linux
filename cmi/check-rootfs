@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Read-only ext4 preflight for cmi Fedora subdirectory and community volume roots."""
+import argparse
+import ctypes as C
+import ctypes.util
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+class Image:
+    def __init__(self, path):
+        self.path = path
+        self.root = 2
+        self.lib = C.CDLL(ctypes.util.find_library("ext2fs") or "libext2fs.so.2")
+        self.fs = C.c_void_p()
+        manager = C.c_void_p.in_dll(self.lib, "unix_io_manager")
+        rc = self.lib.ext2fs_open(os.fsencode(path), 0, 0, 0, manager, C.byref(self.fs))
+        require(rc == 0, "无法只读打开 ext4 镜像")
+
+    def lookup(self, path):
+        number = C.c_uint32()
+        # Absolute service and shell links resolve inside the selected Linux root.
+        rc = self.lib.ext2fs_namei_follow(self.fs, self.root, self.root, os.fsencode(path), C.byref(number))
+        require(rc == 0, f"镜像内缺失或链接失效：{path}")
+        return number.value
+
+    def require_direct_paths(self, paths):
+        # Before switch_root, absolute links resolve against the initramfs.
+        for path in paths:
+            number = C.c_uint32()
+            rc = self.lib.ext2fs_namei(self.fs, self.root, self.root, os.fsencode(path), C.byref(number))
+            require(rc == 0, f"缺少早期启动路径：{path}")
+            info = self.read("stat", f"<{number.value}>")
+            require(b"Type: symlink" not in info and b"Type:" in info, f"早期启动路径需要直接存放：{path}")
+
+    def read(self, command, inode):
+        return subprocess.check_output(
+            ["debugfs", "-R", f"{command} {inode}", self.path],
+            stderr=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
+
+    def regular(self, path, executable=False):
+        inode = f"<{self.lookup(path)}>"
+        stat = self.read("stat", inode)
+        match = re.search(rb"Type:\s+regular\s+Mode:\s+([0-7]+)", stat)
+        require(match, f"需要普通文件：{path}")
+        if executable:
+            require(int(match[1], 8) & 0o111, f"缺少执行权限：{path}")
+        return inode
+
+    def contents(self, path):
+        return self.read("cat", self.regular(path))
+
+
+def check(args):
+    path = args.image.resolve()
+    require(path.is_file(), "请输入普通镜像文件")
+    identity = ("LABEL", "cmi-linux")
+    if args.fedora_subdir:
+        uuid, root_id = args.fedora_subdir
+        require(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", uuid),
+                "需要与 initramfs 一致的小写 UUID")
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", root_id), "无效的根标记")
+        identity = ("UUID", uuid)
+    for field, expected in (("TYPE", "ext4"), identity):
+        result = subprocess.run(["blkid", "-p", "-s", field, "-o", "value", path],
+                                capture_output=True, text=True)
+        require(result.returncode == 0 and result.stdout.strip() == expected,
+                f"需要 {field}={expected}")
+    require(re.fullmatch(r"7\.3\.[0-9]+", args.kernel_release), "需要 7.3.y 内核版本")
+    img = Image(path)
+    try:
+        if args.fedora_subdir:
+            img.require_direct_paths(("/srv", f"/srv/{root_id}"))
+            img.root = img.lookup(f"/srv/{root_id}")
+            img.require_direct_paths(("/etc", "/etc/cmi-root-id", "/usr", "/usr/lib", "/usr/lib/os-release",
+                                      "/usr/lib/systemd", "/usr/lib/systemd/systemd"))
+            require(root_id.encode() in img.contents("/etc/cmi-root-id").splitlines(), "Fedora 根标记不匹配")
+            require(b"ID=fedora" in img.contents("/usr/lib/os-release").splitlines(), "系统身份不匹配")
+            img.regular("/usr/lib/systemd/systemd", executable=True)
+            for module in ("i2c/algos/i2c-algo-bit", "i2c/busses/i2c-gpio", "power/supply/cmi_charge"):
+                img.regular(f"/usr/lib/modules/{args.kernel_release}/kernel/drivers/{module}.ko")
+        else:
+            img.regular("/etc/cmi-community-root")
+            img.regular("/sbin/init", executable=True)
+        base = f"/lib/modules/{args.kernel_release}/"
+        deps = img.contents(base + "modules.dep").decode().splitlines()
+        files = [line.partition(":")[0] for line in deps]
+        for module in ("ufs-qcom", "phy-qcom-qmp-ufs", "usb_f_ncm"):
+            rel = next((f for f in files if Path(f).name == module + ".ko"), None)
+            require(rel, f"模块索引缺少 {module}")
+            img.regular(base + rel)
+        for unit in (args.usb_unit, args.ssh_unit):
+            require(re.fullmatch(r"[\w@.-]+\.(?:service|socket)", unit), "无效的单元名称")
+            target = "sockets" if unit.endswith(".socket") else "multi-user"
+            img.regular(f"/etc/systemd/system/{target}.target.wants/{unit}")
+        if args.usb_unit == "cmi-usb.service":
+            img.regular("/usr/local/sbin/cmi-usb-network", executable=True)
+        if not args.user:
+            return
+        users = [s.split(":") for s in img.contents("/etc/passwd").decode().splitlines()]
+        user = next((u for u in users if len(u) == 7 and u[0] == args.user), None)
+        require(user and user[5].startswith("/") and user[6].startswith("/") and
+                Path(user[6]).name not in ("false", "nologin"), "账号缺失或无登录 shell")
+        img.regular(user[6], executable=True)
+        keys = img.contents(args.authorized_keys or user[5].rstrip("/") + "/.ssh/authorized_keys")
+        result = subprocess.run(["ssh-keygen", "-lf", "-"], input=keys, capture_output=True)
+        require(result.returncode == 0 and result.stdout.strip(), "未检测到可解析的 SSH 公钥")
+    finally:
+        img.lib.ext2fs_close(img.fs)
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("image", type=Path)
+parser.add_argument("--fedora-subdir", nargs=2, metavar=("UUID", "ROOT_ID"),
+                    help="检查 Fedora 的 /srv/ROOT_ID 根目录及文件系统 UUID")
+parser.add_argument("--user", help="个人 SSH 登录账号")
+parser.add_argument("--kernel-release", default="7.3.7", help="待配套安装的 cmi 内核版本")
+parser.add_argument("--usb-unit", default="cmi-usb.service")
+parser.add_argument("--ssh-unit", default="sshd.service")
+parser.add_argument("--authorized-keys", help="自定义的镜像内公钥文件路径")
+args = parser.parse_args()
+if not args.user and (not args.fedora_subdir or args.authorized_keys):
+    parser.error("卷根布局或指定 --authorized-keys 时需要 --user")
+try:
+    check(args)
+except (ValueError, OSError, subprocess.SubprocessError) as error:
+    sys.exit(f"预检失败：{error}")
+print("通过：ext4 身份、根标记、init、模块及 USB/SSH 单元" + ("、账号和公钥" if args.user else "；未检查登录账号"))

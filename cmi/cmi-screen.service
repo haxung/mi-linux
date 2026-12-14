@@ -1,0 +1,14 @@
+[Unit]
+Description=cmi power key and OLED timeout
+After=systemd-logind.service
+[Service]
+ExecStartPre=/sbin/modprobe qcom-pon
+ExecStartPre=/sbin/modprobe evdev
+ExecStartPre=/sbin/modprobe cmi_j2
+ExecStartPre=/sbin/modprobe msm
+ExecStartPre=/usr/bin/udevadm wait --timeout=12 /dev/fb0
+ExecStart=/usr/bin/systemd-inhibit --what=handle-power-key --who=cmi-screen --why=OLED /usr/local/sbin/cmi-screen
+Restart=on-failure
+RestartSec=3
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// SM8250 GPU, GMU, SMMU, clocks and OPPs from Linux sm8250.dtsi.
+// Copyright (c) 2020, The Linux Foundation. All rights reserved.
+#include <dt-bindings/clock/qcom,gcc-sm8250.h>
+#include <dt-bindings/clock/qcom,gpucc-sm8250.h>
+#include <dt-bindings/clock/qcom,rpmh.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/power/qcom,rpmhpd.h>
+
+// msm's component search stops at the first matching compatible.
+&{/soc/qcom,kgsl-3d0@3d00000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/qcom,kgsl-iommu@3da0000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/kgsl-smmu@3da0000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/qcom,gmu@3d6a000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/qcom,gpucc@3d90000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/qcom,kgsl-hyp} { status = "disabled"; };
+
+&{/soc} {
+	gpu: gpu@3d00000 {
+		compatible = "qcom,adreno-650.2",
+			     "qcom,adreno";
+
+		reg = <0x03d00000 0x40000>;
+		reg-names = "kgsl_3d0_reg_memory";
+
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
+
+		iommus = <&adreno_smmu 0 0x401>;
+
+		operating-points-v2 = <&gpu_opp_table>;
+
+		qcom,gmu = <&gmu>;
+
+		nvmem-cells = <&{/soc/qfprom@780000/gpu_speed_bin@419b}>;
+		nvmem-cell-names = "speed_bin";
+		#cooling-cells = <2>;
+
+		status = "okay";
+
+		zap-shader {
+			firmware-name = "qcom/sm8250/a650_zap.mbn";
+			memory-region = <&{/reserved-memory/pil_gpu_region@8681a000}>;
+		};
+
+		gpu_opp_table: opp-table {
+			compatible = "operating-points-v2";
+
+			opp-670000000 {
+				opp-hz = /bits/ 64 <670000000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
+				opp-supported-hw = <0xa>;
+			};
+
+			opp-587000000 {
+				opp-hz = /bits/ 64 <587000000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
+				opp-supported-hw = <0xb>;
+			};
+
+			opp-525000000 {
+				opp-hz = /bits/ 64 <525000000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_SVS_L2>;
+				opp-supported-hw = <0xf>;
+			};
+
+			opp-490000000 {
+				opp-hz = /bits/ 64 <490000000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
+				opp-supported-hw = <0xf>;
+			};
+
+			opp-441600000 {
+				opp-hz = /bits/ 64 <441600000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_SVS_L0>;
+				opp-supported-hw = <0xf>;
+			};
+
+			opp-400000000 {
+				opp-hz = /bits/ 64 <400000000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
+				opp-supported-hw = <0xf>;
+			};
+
+			opp-305000000 {
+				opp-hz = /bits/ 64 <305000000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+				opp-supported-hw = <0xf>;
+			};
+		};
+	};
+
+	gmu: gmu@3d6a000 {
+		compatible = "qcom,adreno-gmu-650.2", "qcom,adreno-gmu";
+
+		reg = <0x03d6a000 0x30000>,
+		      <0x3de0000 0x10000>,
+		      <0xb290000 0x10000>,
+		      <0xb490000 0x10000>;
+		reg-names = "gmu", "rscc", "gmu_pdc", "gmu_pdc_seq";
+
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "hfi", "gmu";
+
+		clocks = <&gpucc GPU_CC_AHB_CLK>,
+			 <&gpucc GPU_CC_CX_GMU_CLK>,
+			 <&gpucc GPU_CC_CXO_CLK>,
+			 <&{/soc/clock-controller@100000} GCC_DDRSS_GPU_AXI_CLK>,
+			 <&{/soc/clock-controller@100000} GCC_GPU_MEMNOC_GFX_CLK>;
+		clock-names = "ahb", "gmu", "cxo", "axi", "memnoc";
+
+		power-domains = <&gpucc GPU_CX_GDSC>,
+				<&gpucc GPU_GX_GDSC>;
+		power-domain-names = "cx", "gx";
+
+		iommus = <&adreno_smmu 5 0x400>;
+
+		operating-points-v2 = <&gmu_opp_table>;
+
+		status = "okay";
+
+		gmu_opp_table: opp-table {
+			compatible = "operating-points-v2";
+
+			opp-200000000 {
+				opp-hz = /bits/ 64 <200000000>;
+				opp-level = <RPMH_REGULATOR_LEVEL_MIN_SVS>;
+			};
+		};
+	};
+
+	gpucc: clock-controller@3d90000 {
+		compatible = "qcom,sm8250-gpucc";
+		reg = <0x03d90000 0x9000>;
+		clocks = <&{/soc/rsc@18200000/clock-controller} RPMH_CXO_CLK>,
+			 <&{/soc/clock-controller@100000} GCC_GPU_GPLL0_CLK_SRC>,
+			 <&{/soc/clock-controller@100000} GCC_GPU_GPLL0_DIV_CLK_SRC>;
+		clock-names = "bi_tcxo",
+			      "gcc_gpu_gpll0_clk_src",
+			      "gcc_gpu_gpll0_div_clk_src";
+		#clock-cells = <1>;
+		#reset-cells = <1>;
+		#power-domain-cells = <1>;
+	};
+
+	adreno_smmu: iommu@3da0000 {
+		compatible = "qcom,sm8250-smmu-500", "qcom,adreno-smmu",
+			     "qcom,smmu-500", "arm,mmu-500";
+		reg = <0x03da0000 0x10000>;
+		#iommu-cells = <2>;
+		#global-interrupts = <2>;
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} GIC_SPI 672 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 673 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 678 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 679 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 680 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 681 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 682 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 683 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 684 IRQ_TYPE_LEVEL_HIGH>,
+			     <&{/soc/interrupt-controller@17a00000} GIC_SPI 685 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&gpucc GPU_CC_AHB_CLK>,
+			 <&{/soc/clock-controller@100000} GCC_GPU_MEMNOC_GFX_CLK>,
+			 <&{/soc/clock-controller@100000} GCC_GPU_SNOC_DVM_GFX_CLK>;
+		clock-names = "ahb", "bus", "iface";
+
+		power-domains = <&gpucc GPU_CX_GDSC>;
+		dma-coherent;
+	};
+};
+
+&{/soc/thermal-zones/gpu-top-thermal} {
+	trips {
+		gpu_top_passive: passive-trip {
+			temperature = <85000>;
+			hysteresis = <1000>;
+			type = "passive";
+		};
+	};
+	cooling-maps {
+		map0 {
+			trip = <&gpu_top_passive>;
+			cooling-device = <&gpu 0xffffffff 0xffffffff>;
+		};
+	};
+};
+
+&{/soc/thermal-zones/gpu-bottom-thermal} {
+	trips {
+		gpu_bottom_passive: passive-trip {
+			temperature = <85000>;
+			hysteresis = <1000>;
+			type = "passive";
+		};
+	};
+	cooling-maps {
+		map0 {
+			trip = <&gpu_bottom_passive>;
+			cooling-device = <&gpu 0xffffffff 0xffffffff>;
+		};
+	};
+};

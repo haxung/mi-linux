@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Exercise the stateful V4L2 M2M interface with Debian's FFmpeg.
+set -eu
+mode=roundtrip
+width=320
+height=240
+rate=8
+usage() { echo 'usage: check-video [--full-hd] [--decode-only] [h264|hevc]' >&2; exit 2; }
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --decode-only) mode=decode ;;
+        --full-hd) width=1920; height=1080; rate=30 ;;
+        --*) usage ;;
+        *) break ;;
+    esac
+    shift
+done
+case ${1-all} in
+    all) codecs='h264 hevc' ;;
+    h264|hevc) codecs=$1 ;;
+    *) usage ;;
+esac
+[ "$#" -le 1 ] || usage
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+run() { timeout -k 3 30 ffmpeg -hide_banner -nostdin -loglevel info -xerror -y "$@"; }
+
+status=0
+for codec in $codecs; do
+    encoder=${codec}_v4l2m2m
+    format=nv12
+    if [ "$mode" = decode ]; then
+        case $codec in h264) encoder=libx264 ;; hevc) encoder=libx265 ;; esac
+        format=yuv420p
+    fi
+    set --
+    if [ "$encoder" = libx264 ]; then set -- -profile:v baseline -tune zerolatency; fi
+    # Bytewise comparison needs an identical presentation order and pixel layout.
+    if run -f lavfi -i "testsrc2=size=${width}x${height}:rate=$rate" -frames:v 16 \
+           -vf "format=$format" -threads 2 -c:v "$encoder" "$@" -b:v 1M -f "$codec" "$work/sample" &&
+       run -c:v "$codec" -f "$codec" -i "$work/sample" -fps_mode passthrough \
+           -pix_fmt yuv420p -f rawvideo "$work/software.yuv" &&
+       run -re -c:v "${codec}_v4l2m2m" -f "$codec" -i "$work/sample" -fps_mode passthrough \
+           -pix_fmt yuv420p -f rawvideo "$work/hardware.yuv" &&
+       [ "$(wc -c < "$work/software.yuv")" -eq $((width*height*3/2*16)) ] &&
+       cmp "$work/software.yuv" "$work/hardware.yuv"; then
+        echo "$codec: ${width}x${height}@$rate $encoder encode, ${codec}_v4l2m2m decode, 16-frame pixel comparison passed"
+    else
+        echo "$codec: $mode comparison failed" >&2
+        status=1
+    fi
+done
+exit "$status"

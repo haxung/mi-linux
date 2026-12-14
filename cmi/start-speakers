@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+test "$(tr -d '\000' </proc/device-tree/sound-cmi/model)" = cmi-speakers
+# The new image has one signed module tree. Use the kernel dependency index
+# without Fedora's snd-pcm install hook recursively invoking modprobe.
+for module in gpio_keys qcom_glink_smem apr q6core q6afe q6afe_dai q6asm \
+              q6asm_dai q6adm q6routing qrtr_smd qcom_pd_mapper gpio_shared_proxy \
+              qcom_q6v5_pas gpi i2c_qcom_geni snd_soc_cs35l41_i2c snd_soc_sm8250; do
+    modprobe -C /dev/null "$module"
+done
+for attempt in $(seq 1 30); do
+    if test -d /proc/asound/cmispeakers; then
+        exec amixer -q -c cmispeakers sset 'TERT_MI2S_RX Audio Mixer MultiMedia1' on
+    fi
+    sleep 1
+done
+echo 'cmi J2 sound card did not register' >&2
+exit 1

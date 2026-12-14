@@ -1,0 +1,48 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Print J2 rtc-pm8xxx module options from an NTP-synchronised reference."""
+import os
+from pathlib import Path
+import subprocess
+import time
+
+
+def read_counter(fd):
+    # The J2 PM8150 regmap uses one nine-byte "aaaa: vv\n" line per register.
+    # Check the addresses, then re-read the LSB to catch a carry during sampling.
+    first = 0x6048
+    lines = os.pread(fd, 4 * 9, first * 9).splitlines()
+    if len(lines) != 4 or any(line[:6] != f"{first+i:04x}: ".encode()
+                              for i, line in enumerate(lines)):
+        raise ValueError("unexpected PM8150 regmap layout")
+    if os.pread(fd, 9, first * 9).rstrip() != lines[0]:
+        return None
+    return int.from_bytes(bytes(int(line[6:], 16) for line in lines), "little")
+
+
+def main():
+    if Path("/proc/device-tree/model").read_bytes().rstrip(b"\0") != b"Qualcomm Technologies, Inc. xiaomi cmi":
+        raise SystemExit("expected a Xiaomi cmi J2")
+    synced = subprocess.check_output(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], text=True)
+    if synced.strip() != "yes":
+        raise SystemExit("synchronise UTC first")
+    with open("/sys/kernel/debug/regmap/0-00/registers", "rb", buffering=0) as f:
+        previous = read_counter(f.fileno())
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            time.sleep(0.02)
+            raw = read_counter(f.fileno())
+            utc = round(time.time())
+            if raw is None:
+                continue
+            if previous is not None and raw == previous + 1:
+                if not 0 < raw <= utc < 2**32:
+                    raise SystemExit("RTC or UTC is out of range")
+                print(f"options rtc_pm8xxx cmi_ref_counter={raw} cmi_ref_utc={utc}")
+                return
+            previous = raw
+    raise SystemExit("PM8150 counter did not advance")
+
+
+if __name__ == "__main__":
+    main()

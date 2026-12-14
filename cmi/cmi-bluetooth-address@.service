@@ -1,0 +1,8 @@
+[Unit]
+Description=Configure cmi Bluetooth address for %I
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C
+ExecStart=/usr/bin/python3 /usr/local/libexec/cmi-bluetooth-address.py %I
+TimeoutStartSec=90

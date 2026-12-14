@@ -1,0 +1,12 @@
+[Unit]
+Description=Initialize cmi J2 speakers and microphones
+ConditionPathExists=/proc/device-tree/sound-cmi/model
+After=systemd-modules-load.service alsa-restore.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cmi-start-speakers
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

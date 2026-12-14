@@ -1,0 +1,62 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Assemble repository-owned services and a matching signed module set for a fresh Fedora root.
+set -euo pipefail
+[[ $# = 5 ]] || { echo "Usage: $0 MODULE-DIR UBOOT-OUT MODEM-IMAGE-DIR VENDOR-FIRMWARE-DIR NEW-OVERLAY" >&2; exit 2; }
+board=$(cd "$(dirname "$0")" && pwd)
+mods=$(realpath -e "$1")
+fit=$(realpath -e "$2/fit")
+modem=$(realpath -e "$3")
+vendor=$(realpath -e "$4")
+out=$(realpath -m "$5")
+release=${mods##*/}
+[[ $release = 7.3.7 && ! -e $out && ! -L $5 ]]
+[[ -d $mods/kernel && -s $mods/modules.dep && -s $fit/tux.ppm && -s $fit/COPYING-logo ]]
+for list in fedora-modules microphone-modules; do
+    while IFS= read -r module; do
+        test -s "$mods/kernel/$module" || { echo "Missing Fedora board module: $module" >&2; exit 1; }
+    done < "$board/$list"
+done
+stage=$(mktemp -d "$(dirname "$out")/.cmi-overlay.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+dest="$stage/usr/lib/modules/$release"
+mkdir -p "$dest" "$stage/usr/local/sbin" "$stage/usr/local/share/cmi"
+# Accept only installed modules and depmod metadata. Build trees can contain private keys.
+while IFS= read -r -d '' ko; do
+    install -Dm644 "$mods/$ko" "$dest/$ko"
+done < <(cd "$mods" && find kernel -type f -name '*.ko' -print0)
+for name in modules.order modules.builtin modules.builtin.modinfo; do
+    install -m644 "$mods/$name" "$dest/"
+done
+ln -s usr/lib "$stage/lib"
+depmod -b "$stage" "$release"
+unlink "$stage/lib"
+
+for unit in usb wireless screen speakers boot-tones shutdown-screen power-tones volume-keys bluetooth-address@; do
+    install -Dm644 "$board/cmi-$unit.service" "$stage/etc/systemd/system/cmi-$unit.service"
+done
+install -Dm644 "$board/cmi-speakers-microphone.conf" "$stage/etc/systemd/system/cmi-speakers.service.d/50-microphone.conf"
+install -Dm644 "$board/10-cmi-usb.conf" "$stage/etc/NetworkManager/conf.d/10-cmi-usb.conf"
+install -Dm644 "$board/../network/90-server-wifi.conf" "$stage/etc/NetworkManager/conf.d/90-server-wifi.conf"
+install -Dm644 "$board/80-cmi-bluetooth.rules" "$stage/etc/udev/rules.d/80-cmi-bluetooth.rules"
+for helper in start-speakers microphone volume-keys.py power-tones.py shutdown-screen bluetooth-address.py; do
+    install -Dm755 "$board/$helper" "$stage/usr/local/libexec/cmi-$helper"
+done
+install -m755 "$board/usb-network" "$stage/usr/local/sbin/cmi-usb-network"
+"${CC:-aarch64-linux-gnu-gcc}" -O2 -Wall -Wextra -o "$stage/usr/local/sbin/cmi-screen" "$board/cmi-screen.c"
+LC_ALL=C readelf -h "$stage/usr/local/sbin/cmi-screen" | grep -q 'Machine:.*AArch64'
+python3 "$board/make-boot-tones.py" "$stage/usr/local/share/cmi"
+install -m644 "$fit/tux.ppm" "$fit/COPYING-logo" "$stage/usr/local/share/cmi/"
+# Only the J2 firmware members used by the Linux drivers are copied.
+fw="$stage/usr/lib/firmware"
+for ext in mdt b{00..18}; do
+    install -Dm644 "$modem/adsp.$ext" "$fw/qcom/cmi/adsp.$ext"
+done
+vpu="$fw/updates/$release/qcom/vpu"
+install -Dm644 "$modem/venus.mdt" "$vpu/vpu20_p4.mbn"
+for ext in b{00..10} b19; do
+    install -Dm644 "$modem/venus.$ext" "$vpu/vpu20_p4.$ext"
+done
+install -Dm644 "$vendor/a650_zap.elf" "$fw/updates/$release/qcom/sm8250/a650_zap.mbn"
+chmod 755 "$stage"
+mv -T "$stage" "$out"

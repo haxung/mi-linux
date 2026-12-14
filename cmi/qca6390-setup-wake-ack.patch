@@ -1,0 +1,20 @@
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -882,6 +882,17 @@
+ 		break;
+ 
+ 	case HCI_IBS_TX_ASLEEP:
++		/* QCA6390 can acknowledge a wake during firmware setup, before
++		 * host IBS is enabled. No TX wake request is pending then.
++		 */
++		if (test_bit(QCA_IBS_DISABLED, &qca->flags) &&
++		    test_bit(HCI_INIT, &hu->hdev->flags) &&
++		    qca_soc_type(hu) == QCA_QCA6390) {
++			pr_debug("QCA6390: received wake ACK before IBS enable\n");
++			spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
++			return;
++		}
++		fallthrough;
+ 	default:
+ 		BT_ERR("Received HCI_IBS_WAKE_ACK in tx state %d",
+ 		       qca->tx_ibs_state);

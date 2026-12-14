@@ -1,0 +1,13 @@
+# Linux workstation using systemd-networkd. Match both legacy and fixed-MAC gadgets.
+[Match]
+Driver=cdc_ncm
+Property=ID_VENDOR=xiaomi-raphael ID_MODEL=NCM
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=172.16.42.2/30
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no

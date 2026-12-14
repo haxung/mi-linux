@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * SM8250 sensor indices, interrupts and trips from Linux sm8250.dtsi,
+ * Copyright (c) 2020, The Linux Foundation. All rights reserved.
+ * PM8150 RTC description adapted from Linux pm8150.dtsi,
+ * Copyright (c) 2017-2019, The Linux Foundation and (c) 2019, Linaro Limited.
+ */
+
+&{/soc/spmi@c440000/pmic@0} {
+	rtc@6000 {
+		compatible = "xiaomi,cmi-pm8150-rtc";
+		reg = <0x6000>, <0x6100>;
+		reg-names = "rtc", "alarm";
+		interrupts-extended = <&{/soc/spmi@c440000} 0 0x61 1 0>;
+	};
+};
+
+&{/soc/tsens@c222000} { status = "disabled"; };
+&{/soc/tsens@c223000} { status = "disabled"; };
+
+&{/soc} {
+	cmi_tsens0: thermal-sensor@c263000 {
+		compatible = "qcom,sm8250-tsens", "qcom,tsens-v2";
+		reg = <0x0c263000 0x1ff>, <0x0c222000 0x1ff>;
+		#qcom,sensors = <16>;
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} 0 506 4>,
+				      <&{/soc/interrupt-controller@17a00000} 0 508 4>;
+		interrupt-names = "uplow", "critical";
+		#thermal-sensor-cells = <1>;
+	};
+
+	cmi_tsens1: thermal-sensor@c265000 {
+		compatible = "qcom,sm8250-tsens", "qcom,tsens-v2";
+		reg = <0x0c265000 0x1ff>, <0x0c223000 0x1ff>;
+		#qcom,sensors = <9>;
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} 0 507 4>,
+				      <&{/soc/interrupt-controller@17a00000} 0 509 4>;
+		interrupt-names = "uplow", "critical";
+		#thermal-sensor-cells = <1>;
+	};
+};
+
+#define HOT_TRIP hot-trip { temperature = <90000>; hysteresis = <2000>; type = "hot"; };
+#define CRITICAL_TRIP critical-trip { temperature = <110000>; hysteresis = <1000>; type = "critical"; };
+#define SOC_ZONE(name, sensor, id, trips_list) \
+	name { polling-delay-passive = <250>; thermal-sensors = <sensor id>; trips { trips_list }; };
+
+/* Collapse the upstream CPU0-3 and CPU4-7 lists to the providers exposed
+ * by J2's three cpufreq policies; CPU7 has its own policy.
+ */
+#define POLICY(path) <path 0xffffffff 0xffffffff>
+#define LITTLE_POLICIES POLICY(&{/cpus/cpu@0})
+#define BIG_POLICIES POLICY(&{/cpus/cpu@400}), POLICY(&{/cpus/cpu@700})
+#define CPU_ZONE(name, id, label, providers) \
+	name { \
+		polling-delay-passive = <250>; \
+		thermal-sensors = <&cmi_tsens0 id>; \
+		trips { \
+			label ## _low: passive-low { temperature = <90000>; hysteresis = <2000>; type = "passive"; }; \
+			label ## _high: passive-high { temperature = <95000>; hysteresis = <2000>; type = "passive"; }; \
+			CRITICAL_TRIP \
+		}; \
+		cooling-maps { \
+			map0 { trip = <&label ## _low>; cooling-device = providers; }; \
+			map1 { trip = <&label ## _high>; cooling-device = providers; }; \
+		}; \
+	};
+
+/* Keep the one existing thermal-zones container and factory overlay targets. */
+&{/soc/thermal-zones} {
+	/* Downstream virtual zones lack thermal-sensors. Linux 7.3 stops
+	 * looking for physical sensors at the first such enabled zone.
+	 */
+	gpuss-max-step { status = "disabled"; };
+	apc-0-max-step { status = "disabled"; };
+	apc-1-max-step { status = "disabled"; };
+
+	CPU_ZONE(cpu0-thermal, 1, cmi_cpu0, LITTLE_POLICIES)
+	CPU_ZONE(cpu1-thermal, 2, cmi_cpu1, LITTLE_POLICIES)
+	CPU_ZONE(cpu2-thermal, 3, cmi_cpu2, LITTLE_POLICIES)
+	CPU_ZONE(cpu3-thermal, 4, cmi_cpu3, LITTLE_POLICIES)
+	CPU_ZONE(cpu4-top-thermal, 7, cmi_cpu4t, BIG_POLICIES)
+	CPU_ZONE(cpu5-top-thermal, 8, cmi_cpu5t, BIG_POLICIES)
+	CPU_ZONE(cpu6-top-thermal, 9, cmi_cpu6t, BIG_POLICIES)
+	CPU_ZONE(cpu7-top-thermal, 10, cmi_cpu7t, BIG_POLICIES)
+	CPU_ZONE(cpu4-bottom-thermal, 11, cmi_cpu4b, BIG_POLICIES)
+	CPU_ZONE(cpu5-bottom-thermal, 12, cmi_cpu5b, BIG_POLICIES)
+	CPU_ZONE(cpu6-bottom-thermal, 13, cmi_cpu6b, BIG_POLICIES)
+	CPU_ZONE(cpu7-bottom-thermal, 14, cmi_cpu7b, BIG_POLICIES)
+	SOC_ZONE(aoss0-thermal, &cmi_tsens0, 0, HOT_TRIP)
+	SOC_ZONE(cluster0-thermal, &cmi_tsens0, 5, HOT_TRIP CRITICAL_TRIP)
+	SOC_ZONE(cluster1-thermal, &cmi_tsens0, 6, HOT_TRIP CRITICAL_TRIP)
+	SOC_ZONE(aoss1-thermal, &cmi_tsens1, 0, HOT_TRIP)
+	SOC_ZONE(wlan-thermal, &cmi_tsens1, 1, HOT_TRIP)
+	SOC_ZONE(video-thermal, &cmi_tsens1, 2, HOT_TRIP)
+	SOC_ZONE(mem-thermal, &cmi_tsens1, 3, HOT_TRIP)
+	SOC_ZONE(q6-hvx-thermal, &cmi_tsens1, 4, HOT_TRIP)
+	SOC_ZONE(camera-thermal, &cmi_tsens1, 5, HOT_TRIP)
+	SOC_ZONE(compute-thermal, &cmi_tsens1, 6, HOT_TRIP)
+	SOC_ZONE(npu-thermal, &cmi_tsens1, 7, HOT_TRIP)
+	/* The Fedora baseline has no Adreno cooling provider. */
+	SOC_ZONE(gpu-top-thermal, &cmi_tsens0, 15, HOT_TRIP CRITICAL_TRIP)
+	SOC_ZONE(gpu-bottom-thermal, &cmi_tsens1, 8, HOT_TRIP CRITICAL_TRIP)
+};
+#undef BIG_POLICIES
+#undef LITTLE_POLICIES
+#undef POLICY
+#undef CPU_ZONE
+#undef SOC_ZONE
+#undef CRITICAL_TRIP
+#undef HOT_TRIP

@@ -1,0 +1,49 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Carry the working Debian early userspace forward to the R2 module set.
+set -euo pipefail
+if [[ $# != 3 ]]; then
+    echo "Usage: $0 WORKING-R1-INITRD VERIFIED-R2-PACKAGE-DIR NEW-INITRD" >&2
+    exit 2
+fi
+base=$(realpath -e -- "$1")
+package=$(realpath -e -- "$2")
+output=$3
+r1=7.3.7-raphael-r1
+r2=7.3.7-raphael-r2
+[[ ! -e $output && ! -L $output ]]
+stage=$(mktemp -d -- "$(dirname -- "$output")/.raphael-initrd.XXXXXXXX")
+stage=$(realpath -- "$stage")
+trap 'rm -rf -- "$stage"' EXIT
+
+(cd "$package" && sha256sum -c SHA256SUMS)
+for option in RD_ZSTD SCSI_UFS_QCOM PHY_QCOM_QMP_UFS EXT4_FS; do
+    grep -Fxq "CONFIG_$option=y" "$package/config"
+done
+# This recipe preserves the single archive used by the working phone.
+unmkinitramfs "$base" "$stage/tree"
+tree=$stage/tree
+shopt -s nullglob dotglob
+entries=("$tree"/*)
+if [[ ${#entries[@]} = 1 && ${entries[0]} = "$tree/main" ]]; then tree=$tree/main; fi
+[[ -x $tree/init && -f $tree/scripts/raphaeltrial && ! -e $tree/early && ! -e $tree/early2 ]] || {
+    echo "Expected a single initramfs with the working scripts/raphaeltrial" >&2; exit 1;
+}
+mods=$tree/usr/lib/modules
+versions=("$mods"/*)
+[[ ${#versions[@]} = 1 && ${versions[0]} = "$mods/$r1" ]]
+mv -- "$mods/$r1" "$stage/old-modules"
+tar -xzf "$package/modules.tar.gz" -C "$mods"
+panel=kernel/drivers/gpu/drm/panel/panel-samsung-ams639rq08.ko
+[[ -s $mods/$r2/$panel && -s $mods/$r2/modules.dep.bin ]]
+for fw in a630_sqe.fw a640_gmu.bin sm8150/Xiaomi/raphael/a640_zap.mbn; do
+    test -s "$tree/usr/lib/firmware/qcom/$fw"
+done
+(cd "$tree" && find . -print0 | LC_ALL=C sort -z |
+    cpio --null --quiet -o -H newc --owner=0:0 | zstd -q -T0 -o "$stage/initrd.img")
+(( $(stat -c %s "$stage/initrd.img") <= 128 * 1024 * 1024 ))
+lsinitramfs "$stage/initrd.img" > "$stage/members"
+for member in init scripts/raphaeltrial "usr/lib/modules/$r2/$panel" "usr/lib/modules/$r2/modules.dep.bin"; do
+    grep -Fxq "$member" "$stage/members"
+done
+ln -T -- "$stage/initrd.img" "$output"

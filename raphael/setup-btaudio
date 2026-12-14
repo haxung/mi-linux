@@ -1,0 +1,25 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Run as root on the raphael Debian server, after installing its audio packages.
+set -euo pipefail
+[[ $(tr -d '\0' < /proc/device-tree/compatible) == *xiaomi,raphael* ]]
+profile=$(dirname "$(realpath "$0")")/../cmi/90-cmi-bluetooth-audio.conf
+test -r "$profile"
+modprobe rfcomm
+acct=raphael-btaudio
+home_dir=/var/lib/$acct
+if ! getent passwd "$acct" >/dev/null; then
+    useradd --system --user-group --create-home --home-dir "$home_dir" \
+        --shell /usr/sbin/nologin "$acct"
+fi
+test "$(getent passwd "$acct" | cut -d: -f6)" = "$home_dir"
+conf=$home_dir/.config/wireplumber
+install -d -o "$acct" -g "$acct" -m 0700 "$home_dir/.config" "$conf" "$conf/wireplumber.conf.d"
+install -o "$acct" -g "$acct" -m 0600 "$profile" "$conf/wireplumber.conf.d/90-raphael-bluetooth.conf"
+loginctl enable-linger "$acct"
+uid=$(id -u "$acct")
+systemctl start "user@$uid.service"
+userctl=(runuser -u "$acct" -- env XDG_RUNTIME_DIR="/run/user/$uid"
+         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user)
+"${userctl[@]}" enable --now pipewire.socket wireplumber.service
+"${userctl[@]}" restart wireplumber.service

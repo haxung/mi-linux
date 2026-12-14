@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+
+/ {
+    chosen {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+        framebuffer@9c000000 {
+            compatible = "simple-framebuffer";
+            reg = <0 0x9c000000 0 (1080 * 2340 * 4)>;
+            width = <1080>;
+            height = <2340>;
+            stride = <(1080 * 4)>;
+            format = "a8r8g8b8";
+            rot = <0>;
+        };
+    };
+    reserved-memory {
+        framebuffer@9c000000 { /delete-property/ no-map; };
+    };
+    gpio-keys {
+        compatible = "gpio-keys-polled";
+        poll-interval = <20>;
+        key-volume-up {
+            label = "Volume Up";
+            linux,code = <KEY_VOLUMEUP>;
+            gpios = <&pm8150_gpios 6 GPIO_ACTIVE_LOW>;
+        };
+    };
+};
+&pon_pwrkey { status = "okay"; linux,code = <KEY_ENTER>; };
+&pon_resin { status = "okay"; linux,code = <KEY_VOLUMEDOWN>; };
+&pm8150_gpios { status = "okay"; };

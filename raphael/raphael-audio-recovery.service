@@ -1,0 +1,10 @@
+[Unit]
+Description=Recover Raphael audio after a SLIMbus and ADSP transport timeout
+After=systemd-journald.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/raphael-recover-audio
+
+[Install]
+WantedBy=multi-user.target

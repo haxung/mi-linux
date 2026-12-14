@@ -1,0 +1,55 @@
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1149,6 +1149,22 @@
+ 	.pre_bank_switch = qcom_swrm_pre_bank_switch,
+ };
+ 
++/* The SoundWire core programs word length as bps - 1. A table entry
++ * without an override still needs the port number and the stream width.
++ */
++static void qcom_swrm_fill_port_params(struct sdw_port_runtime *port,
++				      const struct qcom_swrm_port_config *config,
++				      unsigned int stream_bps)
++{
++	unsigned int bps = stream_bps;
++
++	if (config->word_length != SWR_INVALID_PARAM)
++		bps = config->word_length + 1;
++
++	sdw_fill_port_params(&port->port_params, port->num, bps,
++			     SDW_PORT_FLOW_MODE_ISOCH, SDW_PORT_DATA_MODE_NORMAL);
++}
++
+ static int qcom_swrm_compute_params(struct sdw_bus *bus, struct sdw_stream_runtime *stream)
+ {
+ 	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
+@@ -1164,13 +1180,7 @@
+ 		list_for_each_entry(p_rt, &m_rt->port_list, port_node) {
+ 			pcfg = &ctrl->pconfig[p_rt->num];
+ 			p_rt->transport_params.port_num = p_rt->num;
+-			if (pcfg->word_length != SWR_INVALID_PARAM) {
+-				sdw_fill_port_params(&p_rt->port_params,
+-					     p_rt->num,  pcfg->word_length + 1,
+-					     SDW_PORT_FLOW_MODE_ISOCH,
+-					     SDW_PORT_DATA_MODE_NORMAL);
+-			}
+-
++			qcom_swrm_fill_port_params(p_rt, pcfg, m_rt->stream->params.bps);
+ 		}
+ 
+ 		list_for_each_entry(s_rt, &m_rt->slave_rt_list, m_rt_node) {
+@@ -1193,13 +1203,7 @@
+ 				p_rt->transport_params.hstart = pcfg->hstart;
+ 				p_rt->transport_params.hstop = pcfg->hstop;
+ 				p_rt->transport_params.lane_ctrl = pcfg->lane_control;
+-				if (pcfg->word_length != SWR_INVALID_PARAM) {
+-					sdw_fill_port_params(&p_rt->port_params,
+-						     p_rt->num,
+-						     pcfg->word_length + 1,
+-						     SDW_PORT_FLOW_MODE_ISOCH,
+-						     SDW_PORT_DATA_MODE_NORMAL);
+-				}
++				qcom_swrm_fill_port_params(p_rt, pcfg, m_rt->stream->params.bps);
+ 				i++;
+ 			}
+ 		}

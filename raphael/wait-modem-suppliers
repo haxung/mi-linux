@@ -1,0 +1,21 @@
+#!/bin/sh
+# rmtfs -s starts MPSS. Only the community kernel needs this readiness gate.
+set -eu
+case "$(uname -r)" in
+    7.3.7-raphael-r1|7.3.7-raphael-r2) ;;
+    *) exit 0 ;;
+esac
+modprobe qrtr_smd
+modprobe ath10k_snoc
+rpmh=/sys/bus/platform/devices/18200000.rsc:power-controller/state_synced
+ipa=/sys/bus/platform/devices/1e40000.ipa
+for i in $(seq 1 120); do
+    if [ "$(cat "$rpmh" 2>/dev/null)" = 1 ] && [ -L "$ipa/driver" ] &&
+       [ -c /dev/qcom_rmtfs_mem1 ] && [ -L /sys/bus/platform/devices/18800000.wifi/driver ]; then
+        echo "Raphael modem suppliers ready at uptime $(cut -d' ' -f1 /proc/uptime)"
+        exit 0
+    fi
+    sleep 0.25
+done
+echo "Timed out waiting for modem suppliers" >&2
+exit 1

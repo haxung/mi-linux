@@ -1,0 +1,56 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+export LC_ALL=C
+
+if [[ $# != 1 || ! $1 =~ ^[1-9][0-9]{0,3}$ || -t 1 ]]; then
+    echo 'usage: record-mics SECONDS > recording.wav (1..9999 seconds)' >&2
+    exit 2
+fi
+
+# Serialize changes by this tool across users, independently of the card index.
+exec 9</proc/asound/Raphael
+flock -n 9 || { echo 'Raphael microphone route is in use' >&2; exit 1; }
+mixer=(amixer -c Raphael)
+controls=()
+previous=()
+restore() {
+    local status=$? i
+    trap - EXIT
+    for ((i=${#controls[@]}-1; i>=0; i--)); do
+        "${mixer[@]}" -q cset "name=${controls[i]}" "${previous[i]}" || status=1
+    done
+    exit "$status"
+}
+trap restore EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+route() {
+    local state
+    state=$("${mixer[@]}" cget "name=$1")
+    if [[ ! $state =~ $'\n'[[:blank:]]*:[[:blank:]]values=(on|off|[0-9]+)($|$'\n') ]]; then
+        echo "Unexpected mixer state for $1" >&2
+        return 1
+    fi
+    controls+=("$1")
+    previous+=("${BASH_REMATCH[1]}")
+    if [[ $# == 2 ]]; then
+        "${mixer[@]}" -q cset "name=$1" "$2"
+    fi
+}
+
+# SM8150 uses SLIMbus TX slots 128 and 129. The handset mics feed ADC3 and ADC1.
+adc=(ADC3 ADC1)
+for i in 0 1; do
+    # WCD9340 changes the high-pass cutoff when the decimator powers up.
+    route "TX$i HPF cut off"
+    route "${adc[i]} Volume" 5
+    route "AMIC MUX$i" "${adc[i]}"
+    route "ADC MUX$i" AMIC
+    route "CDC_IF TX$i MUX" "DEC$i"
+    route "AIF1_CAP Mixer SLIM TX$i" on
+done
+route 'MultiMedia2 Mixer SLIMBUS_0_TX' on
+arecord -q -D hw:CARD=Raphael,DEV=1 -r 48000 -c 2 -f S16_LE -d "$1" -t wav

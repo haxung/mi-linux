@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* SM8250 ADSP and APR nodes from Linux sm8250.dtsi, Copyright (c) 2020, The Linux Foundation. */
+&{/soc/qcom,lpass@17300000} { status = "disabled"; };
+&{/soc/qcom,qmp-aop@c300000} { status = "disabled"; };
+&{/soc} {
+aoss_qmp: power-management@c300000 {
+			compatible = "qcom,sm8250-aoss-qmp", "qcom,aoss-qmp";
+			reg = <0x0c300000 0x400>;
+			interrupts-extended = <&{/soc/qcom,ipcc@408000} 0
+						     0
+						     1>;
+			mboxes = <&{/soc/qcom,ipcc@408000} 0
+					0>;
+
+			#clock-cells = <0>;
+		};
+adsp: remoteproc@17300000 {
+			compatible = "qcom,sm8250-adsp-pas";
+			reg = <0x17300000 0x100>;
+
+			interrupts-extended = <&{/soc/interrupt-controller@b220000} 6 1>,
+					      <&{/soc/qcom,smp2p-adsp/slave-kernel} 0 1>,
+					      <&{/soc/qcom,smp2p-adsp/slave-kernel} 1 1>,
+					      <&{/soc/qcom,smp2p-adsp/slave-kernel} 2 1>,
+					      <&{/soc/qcom,smp2p-adsp/slave-kernel} 3 1>;
+			interrupt-names = "wdog", "fatal", "ready",
+					  "handover", "stop-ack";
+
+			clocks = <&{/soc/rsc@18200000/clock-controller} 0>;
+			clock-names = "xo";
+
+			power-domains = <&{/soc/rsc@18200000/power-controller} 4>,
+					<&{/soc/rsc@18200000/power-controller} 5>;
+			power-domain-names = "lcx", "lmx";
+
+			memory-region = <&{/reserved-memory/pil_adsp_region@8bb00000}>;
+
+			qcom,qmp = <&aoss_qmp>;
+
+			qcom,smem-states = <&{/soc/qcom,smp2p-adsp/master-kernel} 0>;
+			qcom,smem-state-names = "stop";
+
+			firmware-name = "qcom/cmi/adsp.mdt";
+
+			glink-edge {
+				interrupts-extended = <&{/soc/qcom,ipcc@408000} 3
+							     0
+							     1>;
+				mboxes = <&{/soc/qcom,ipcc@408000} 3
+						0>;
+
+				label = "lpass";
+				qcom,remote-pid = <2>;
+
+				apr {
+					compatible = "qcom,apr-v2";
+					qcom,glink-channels = "apr_audio_svc";
+					qcom,domain = <0x4>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					service@3 {
+						reg = <0x3>;
+						compatible = "qcom,q6core";
+						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+					};
+
+					q6afe: service@4 {
+						compatible = "qcom,q6afe";
+						reg = <0x4>;
+						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+						q6afedai: dais {
+							compatible = "qcom,q6afe-dais";
+							#address-cells = <1>;
+							#size-cells = <0>;
+							#sound-dai-cells = <1>;
+						};
+
+						q6afecc: clock-controller {
+							compatible = "qcom,q6afe-clocks";
+							#clock-cells = <2>;
+						};
+					};
+
+					q6asm: service@7 {
+						compatible = "qcom,q6asm";
+						reg = <0x7>;
+						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+						q6asmdai: dais {
+							compatible = "qcom,q6asm-dais";
+							#address-cells = <1>;
+							#size-cells = <0>;
+							#sound-dai-cells = <1>;
+							iommus = <&{/soc/apps-smmu@15000000} 0x1801 0x0>;
+						};
+					};
+
+					q6adm: service@8 {
+						compatible = "qcom,q6adm";
+						reg = <0x8>;
+						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+						q6routing: routing {
+							compatible = "qcom,q6adm-routing";
+							#sound-dai-cells = <0>;
+						};
+					};
+				};
+
+				};
+};
+};
+
+// SPDX-License-Identifier: BSD-3-Clause
+// SM8250 GPI and GENI nodes adapted from Linux sm8250.dtsi (The Linux Foundation).
+&{/soc/qcom,gpi-dma@900000} { status = "disabled"; };
+&{/soc/qcom,qupv3_0_geni_se@9c0000} { status = "disabled"; };
+/* Factory overlay 24 sets status = "ok" again. Retain its phandle target but omit platform matching. */
+&{/soc/i2c@98c000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/pinctrl@f100000} {
+ gpio-reserved-ranges = <0 12>, <13 7>, <22 22>, <46 20>, <67 12>, <82 30>, <115 4>, <121 12>, <134 1>, <136 1>, <138 43>;
+ cmi_i2c_pins: cmi-amp-i2c-state {
+  pins = "gpio119", "gpio120"; function = "qup3"; bias-disable; drive-strength = <2>;
+ };
+ cmi_amp_irqs: cmi-amp-irq-state {
+  pins = "gpio112", "gpio113"; function = "gpio"; bias-pull-up; drive-strength = <8>; input-enable;
+ };
+ cmi_spk_bus: cmi-tertiary-mi2s-state {
+  clock-pins { pins = "gpio133"; function = "mi2s2_sck"; drive-strength = <8>; bias-disable; };
+  word-select-pins { pins = "gpio135"; function = "mi2s2_ws"; drive-strength = <8>; bias-disable; };
+  data-pins { pins = "gpio137"; function = "mi2s2_data1"; drive-strength = <8>; bias-disable; };
+ };
+};
+&q6asmdai { dai@0 { reg = <0>; direction = <2>; }; };
+&q6afedai { dai@14 { reg = <20>; qcom,sd-lines = <1>; }; };
+&{/} {
+ sound-cmi {
+  compatible = "qcom,sm8250-sndcard";
+  model = "cmi-speakers";
+  pinctrl-names = "default"; pinctrl-0 = <&cmi_spk_bus>;
+  mm1-dai-link {
+   link-name = "MultiMedia1"; cpu { sound-dai = <&q6asmdai 0>; };
+  };
+  speaker-dai-link {
+   link-name = "Tertiary MI2S Playback";
+   cpu { sound-dai = <&q6afedai 20>; };
+   platform { sound-dai = <&q6routing>; };
+   codec { sound-dai = <&cmi_amp_40>, <&cmi_amp_42>; };
+  };
+ };
+};
+&{/soc} {
+gpi_dma0: dma-controller@900000 {
+			compatible = "qcom,sm8250-gpi-dma", "qcom,sdm845-gpi-dma";
+			reg = <0x900000 0x70000>;
+			interrupt-parent = <&{/soc/interrupt-controller@17a00000}>;
+ interrupts = <0 244 4>,
+				     <0 245 4>,
+				     <0 246 4>,
+				     <0 247 4>,
+				     <0 248 4>,
+				     <0 249 4>,
+				     <0 250 4>,
+				     <0 251 4>,
+				     <0 252 4>,
+				     <0 253 4>,
+				     <0 254 4>,
+				     <0 255 4>,
+				     <0 256 4>;
+			dma-channels = <15>;
+			dma-channel-mask = <0x7ff>;
+			iommus = <&{/soc/apps-smmu@15000000} 0x5b6 0x0>;
+			#dma-cells = <3>;
+			status = "okay";
+		};
+geniqup@9c0000 {
+		compatible = "qcom,geni-se-qup";
+		reg = <0x9c0000 0x6000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		iommus = <&{/soc/apps-smmu@15000000} 0x5a3 0>;
+		clock-names = "m-ahb", "s-ahb";
+		clocks = <&{/soc/clock-controller@100000} 131>, <&{/soc/clock-controller@100000} 132>;
+		i2c3: i2c@98c000 {
+				compatible = "qcom,geni-i2c";
+				reg = <0x98c000 0x4000>;
+				clock-names = "se";
+				clocks = <&{/soc/clock-controller@100000} 93>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&cmi_i2c_pins>, <&cmi_amp_irqs>;
+				interrupts-extended = <&{/soc/interrupt-controller@17a00000} 0 604 4>;
+				dmas = <&gpi_dma0 0 3 3>,
+				       <&gpi_dma0 1 3 3>;
+				dma-names = "tx", "rx";
+				power-domains = <&{/soc/rsc@18200000/power-controller} 0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clock-frequency = <100000>;
+
+ cmi_amp_40: speaker-amp@40 {
+  compatible = "cirrus,cs35l41";
+  reg = <0x40>;
+  #sound-dai-cells = <0>;
+  sound-name-prefix = "SPK";
+  reset-gpios = <&{/soc/pinctrl@f100000} 114 0>;
+  interrupts-extended = <&{/soc/pinctrl@f100000} 113 8>;
+  cirrus,boost-type = <0>;
+  cirrus,boost-peak-milliamp = <4000>;
+  cirrus,boost-ind-nanohenry = <1000>;
+  cirrus,boost-cap-microfarad = <15>;
+ };
+
+ cmi_amp_42: speaker-amp@42 {
+  compatible = "cirrus,cs35l41";
+  reg = <0x42>;
+  #sound-dai-cells = <0>;
+  sound-name-prefix = "RCV";
+  reset-gpios = <&{/soc/pinctrl@f100000} 114 0>;
+  interrupts-extended = <&{/soc/pinctrl@f100000} 112 8>;
+  cirrus,boost-type = <0>;
+  cirrus,boost-peak-milliamp = <4000>;
+  cirrus,boost-ind-nanohenry = <1000>;
+  cirrus,boost-cap-microfarad = <15>;
+ };
+};
+};
+};
+
+&{/} {
+cmi_qup_opp: opp-table-cmi-qup {
+		compatible = "operating-points-v2";
+		opp-50000000 { opp-hz = /bits/ 64 <50000000>; required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp2}>; };
+		opp-75000000 { opp-hz = /bits/ 64 <75000000>; required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp3}>; };
+		opp-120000000 { opp-hz = /bits/ 64 <120000000>; required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp4}>; };
+	};
+
+};

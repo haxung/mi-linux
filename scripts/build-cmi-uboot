@@ -1,0 +1,62 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+if [[ $# != 6 ]]; then
+    echo "Usage: $0 UBOOT-ARCHIVE CMI-LINUX-BOOT SHA256 LINUX-LOGO.svg JetBrainsMono-Regular.ttf NEW-OUT" >&2
+    exit 2
+fi
+archive=$(realpath "$1")
+boot=$(realpath "$2")
+expected=$3
+logo=$(realpath "$4")
+font=$(realpath "$5")
+out=$(realpath -m "$6")
+repo=$(cd "$(dirname "$0")/.." && pwd)
+board="$repo/cmi/uboot"
+if [[ ${CMI_UBOOT_SYSTEM:-fedora} != fedora ]]; then
+    echo "This build targets cmi Fedora Server." >&2
+    exit 2
+fi
+
+echo "88f49694e5f0eeef7e46fe0de02c2bb36273b71041e52aff39147d5c8317e2f7  $archive" | sha256sum -c -
+mkdir "$out"
+mkdir "$out/src" "$out/fit"
+"$board/android-v2" "$boot" "$expected" split "$out/fit"
+"$board/render-art" "$logo" "$font" "$out/fit"
+tar xf "$archive" --strip-components=1 -C "$out/src"
+cd "$out/src"
+patch -p1 --batch < "$repo/raphael/uboot-menu.patch"
+# Both phones use the same PMIC volume-key polling and menu navigation.
+sed 's/raphael_menu_key/cmi_menu_key/g; s/Raphael/cmi/g' \
+    "$repo/raphael/uboot-menu-key.c" > cmd/cmi_menu_key.c
+printf '\nobj-y += cmi_menu_key.o\n' >> cmd/Makefile
+cat "$repo/cmi/pmaports/sm8250-xiaomi-cmi.dts" "$board/display-keys.dtsi" \
+    > dts/upstream/src/arm64/qcom/sm8250-xiaomi-cmi.dts
+install -m 644 "$board/fedora.env" board/qualcomm/cmi-trial.env
+cp "$out/fit/font.h" include/cmi_font_24x48.h
+sed -i 's/video_font_ter16x32.h/cmi_font_24x48.h/;s/FONT_ENTRY(16, 32, 16x32)/FONT_ENTRY(24, 48, 24x48)/' include/video_font.h
+sed -i -e 's/MENU_COLS       67/MENU_COLS       45/' \
+    -e 's/MENU_PANEL_ROWS 73/MENU_PANEL_ROWS 48/' \
+    -e 's/─────────────────────────────────────────/─────────────────────────────────/' \
+    -e 's/Raphael Boot Menu/cmi  \/  Boot Menu/' cmd/bootmenu.c
+export CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} GIT_CEILING_DIRECTORIES="$out"
+make qcom_defconfig qcom-phone.config
+./scripts/config --set-str DEFAULT_DEVICE_TREE qcom/sm8250-xiaomi-cmi \
+    --set-str OF_LIST qcom/sm8250-xiaomi-cmi --disable OF_UPSTREAM_BUILD_VENDOR \
+    --set-str ENV_DEFAULT_ENV_TEXT_FILE board/qualcomm/cmi-trial.env --set-str IDENT_STRING ' cmi-trial' \
+    --enable CMD_XIMG --enable CMD_FDT --enable CMD_BOOTI --enable CMD_POWEROFF \
+    --enable SYSRESET_CMD_POWEROFF --enable SAVE_PREV_BL_FDT_ADDR --enable SAVE_PREV_BL_INITRAMFS_START_ADDR \
+    --enable VIDEO_FONT_16X32 --enable CHARSET --enable VIDEO_ANSI --enable CMD_VIDCONSOLE \
+    --enable CMD_CLS --enable BMP_24BPP --disable VIDEO_LOGO --disable WATCHDOG_AUTOSTART \
+    --disable TOOLS_MKEFICAPSULE --disable EFI_RUNTIME_UPDATE_CAPSULE --disable EFI_CAPSULE_ON_DISK \
+    --disable EFI_CAPSULE_FIRMWARE_RAW --disable BOOT_RETRY --disable RETRY_BOOTCMD
+make olddefconfig
+grep -Fxq '# CONFIG_WATCHDOG_AUTOSTART is not set' .config
+for option in CMD_WDT CMD_BOOTI CMD_XIMG CMD_BOOTMENU CMD_VIDCONSOLE BMP_24BPP SAVE_PREV_BL_FDT_ADDR SAVE_PREV_BL_INITRAMFS_START_ADDR; do
+    grep -Fxq "CONFIG_${option}=y" .config || { echo "Missing CONFIG_$option" >&2; exit 1; }
+done
+make -j"${JOBS:-4}"
+cd "$out/fit"
+"$out/src/tools/mkimage" -f "$board/payload.its" -D "-I dts -O dtb -p 500 -i $out/fit" cmi.fit
+"$board/android-v2" "$boot" "$expected" wrap "$out/src/u-boot.bin" cmi.fit "$out/cmi-uboot.img"

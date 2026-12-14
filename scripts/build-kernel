@@ -1,0 +1,75 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+device=${1:?cmi, cmi-fedora or raphael}
+tree=$(realpath "${2:?fresh Linux source for the selected version}")
+out=$(realpath -m "${3:?new output directory}")
+src=$(cd "$(dirname "$0")/.." && pwd)/${device%-fedora}
+[[ $device = cmi || $device = cmi-fedora || $device = raphael ]]
+version=${4:-7.3.7}
+[[ $# -le 4 && $version =~ ^7\.3\.[0-9]+$ ]] || { echo "expected a 7.3.y source version" >&2; exit 2; }
+[[ $device = cmi || $version = 7.3.7 ]]  # Fedora board patches are based on 7.3.7.
+[[ $(make -s -C "$tree" kernelversion) = "$version" ]] || { echo "source kernelversion must be $version" >&2; exit 1; }
+mkdir "$out"
+export ARCH=arm64 LLVM=1 LOCALVERSION= KBUILD_BUILD_HOST=community KBUILD_BUILD_USER=builder
+makek() { make -C "$tree" O="$out/build" -j"${JOBS:-4}" "$@"; }
+mkdir "$out/build"
+cp "$src/config" "$out/build/.config"
+if [[ $device = raphael ]]; then
+    (
+        cd "$tree"
+        # An unpacked kernel can be nested inside the maintenance repository.
+        export GIT_CEILING_DIRECTORIES="$(dirname "$tree")"
+        gzip -dc "$src/raphael-board.patch.gz" | git apply --check -
+        gzip -dc "$src/raphael-board.patch.gz" | git apply -
+        for patch in adreno-va-layout.patch venus-buffer-counts.patch venus-decoder-source-change.patch venus-iris-version.patch; do
+            git apply --check "$src/$patch"
+            git apply "$src/$patch"
+        done
+    )
+    cat "$src/firmware-layout.dtsi" "$src/venus-encoder-iova.dtsi" >> "$tree/arch/arm64/boot/dts/qcom/sm8150-xiaomi-raphael.dts"
+    makek olddefconfig
+    [[ $(make -s -C "$tree" O="$out/build" kernelrelease) = 7.3.7-raphael-r2 ]]
+    makek vmlinuz.efi modules qcom/sm8150-xiaomi-raphael.dtb
+    makek INSTALL_MOD_PATH="$out/install" INSTALL_MOD_STRIP=1 modules_install
+    cp "$out/build/arch/arm64/boot/vmlinuz.efi" "$out/linux.efi"
+    cp "$out/build/arch/arm64/boot/dts/qcom/sm8150-xiaomi-raphael.dtb" "$out/raphael.dtb"
+else
+    patches=("$src/board.patch")
+    if [[ $device = cmi-fedora ]]; then
+        for patch in speakers-sm8250 q6afe-unvote-ack q6afe-vote-response \
+                     soundwire-sm8250-port-count soundwire-stream-word-length \
+                     wcd938x-channel-switch wcd-mbhc-default-millivolts \
+                     qrtr-hello-before-announcement hci-serdev-close qca6390-setup-wake-ack \
+                     iris-gen1-encoder-size rtc-pm8150-offset; do
+            patches+=("$src/$patch.patch")
+        done
+    fi
+    (cd "$tree" && export GIT_CEILING_DIRECTORIES="$(dirname "$tree")" &&
+        git apply --check "${patches[@]}" && git apply "${patches[@]}")
+    makek olddefconfig
+    [[ $(make -s -C "$tree" O="$out/build" kernelrelease) = "$version" ]]
+    makek Image
+    mapfile -t targets < "$src/targets"
+    if [[ $device = cmi-fedora ]]; then
+        mapfile -t targets < <(LC_ALL=C sort -u "$src/targets" "$src/fedora-modules" "$src/microphone-modules")
+    fi
+    makek "${targets[@]}"
+    dest="$out/install/lib/modules/$version"
+    mkdir -p "$out/ext"
+    for m in cmi_j2 cmi_charge; do cp "$src/$m.c" "$out/ext"; done
+    cp "$tree"/drivers/i2c/{algos/i2c-algo-bit.c,busses/i2c-gpio.c} "$out/ext/"
+    echo 'obj-m := cmi_j2.o cmi_charge.o i2c-algo-bit.o i2c-gpio.o' > "$out/ext/Kbuild"
+    makek M="$out/ext" modules
+    installmod() {
+        mkdir -p "$(dirname "$dest/kernel/$2")"
+        llvm-strip --strip-debug "$1" -o "$dest/kernel/$2"
+        "$out/build/scripts/sign-file" sha512 "$out/build/certs/signing_key.pem" "$out/build/certs/signing_key.x509" "$dest/kernel/$2"
+    }
+    for m in "${targets[@]}"; do installmod "$out/build/$m" "$m"; done
+    for m in drivers/gpu/drm/panel/cmi_j2 drivers/i2c/algos/i2c-algo-bit drivers/i2c/busses/i2c-gpio drivers/power/supply/cmi_charge; do installmod "$out/ext/${m##*/}.ko" "$m.ko"; done
+    cp "$out/build"/modules.builtin{,.modinfo} "$dest/"
+    (cd "$dest" && find kernel -name '*.ko' | sort > modules.order)
+    depmod -b "$out/install" "$version"
+    cp "$out/build/arch/arm64/boot/Image" "$out/Image"
+fi

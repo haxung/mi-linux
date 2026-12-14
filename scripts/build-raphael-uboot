@@ -1,0 +1,71 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --usb-log ) ]]; then
+    echo "Usage: $0 PINNED-UBOOT.tar.gz NEW-OUTPUT-DIRECTORY [--usb-log]" >&2
+    exit 2
+fi
+dtb_file=${RAPHAEL_DTB_FILE:-/trial737/raphael.dtb}
+kernel_file=${RAPHAEL_KERNEL_FILE:-/trial737/linux.efi}
+initrd_file=${RAPHAEL_INITRD_FILE:-/debian13trial/initrd.img}
+if [[ ! $dtb_file =~ ^(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)+\.dtb$ ]]; then
+    echo 'RAPHAEL_DTB_FILE must be an absolute DTB path on vendor' >&2
+    exit 2
+fi
+if [[ ! $kernel_file =~ ^(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)+\.efi$ ]]; then
+    echo 'RAPHAEL_KERNEL_FILE must be an absolute EFI path on vendor' >&2
+    exit 2
+fi
+if [[ ! $initrd_file =~ ^(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)+$ ]]; then
+    echo 'RAPHAEL_INITRD_FILE must be an absolute initrd path on vendor' >&2
+    exit 2
+fi
+archive=$(realpath "$1")
+out=$(realpath -m "$2")
+repo=$(cd "$(dirname "$0")/.." && pwd)
+digest=88f49694e5f0eeef7e46fe0de02c2bb36273b71041e52aff39147d5c8317e2f7
+printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
+mkdir "$out"
+mkdir "$out/src"
+tar -xzf "$archive" --strip-components=1 -C "$out/src"
+cd "$out/src"
+patch --batch -p1 < "$repo/raphael/uboot-menu.patch"
+patch --batch -p1 < "$repo/raphael/uboot-prng.patch"
+sed -e "s|^dtb_file=.*|dtb_file=$dtb_file|" -e "s|^kernel_file=.*|kernel_file=$kernel_file|" \
+    -e "s|^initrd_file=.*|initrd_file=$initrd_file|" \
+    "$repo/raphael/debian-uboot.env" > board/qualcomm/raphael-debian.env
+install -m 644 "$repo/raphael/uboot-menu-key.c" cmd/raphael_menu_key.c
+printf '\nobj-y += raphael_menu_key.o\n' >> cmd/Makefile
+"$repo/scripts/raphael-boot-art" uboot-font include/video_font_ter16x32.h
+install -m 644 "$repo/raphael/font/OFL.txt" "$out/FONT-LICENSE.txt"
+export CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} GIT_CEILING_DIRECTORIES="$out"
+if [[ ${3:-} == --usb-log ]]; then
+    # The ACM driver waits for a connected host. Use only for tethered trials.
+    sed -i -e 's/^stdin=.*/stdin=serial,button-kbd,usbacm/' \
+        -e 's/^display_output=.*/display_output=serial,vidconsole,usbacm/' \
+        -e 's/^log_output=.*/log_output=serial,usbacm/' \
+        -e 's/^preboot=.*/preboot=setenv stdout serial,vidconsole,usbacm; echo USB diagnostic console ready/' board/qualcomm/raphael-debian.env
+    printf '%s\n' 'bootmenu_rows=24' 'bootmenu_console=yes' >> board/qualcomm/raphael-debian.env
+fi
+make qcom_defconfig qcom-phone.config raphael-phone.config
+./scripts/config --set-str DEFAULT_DEVICE_TREE qcom/sm8150-xiaomi-raphael \
+    --set-str IDENT_STRING " raphael-debian-direct" \
+    --set-str ENV_DEFAULT_ENV_TEXT_FILE board/qualcomm/raphael-debian.env \
+    --disable TOOLS_MKEFICAPSULE --disable EFI_RUNTIME_UPDATE_CAPSULE \
+    --disable EFI_CAPSULE_ON_DISK --disable EFI_CAPSULE_FIRMWARE_RAW \
+    --enable CMD_PART --enable CMD_FS_UUID --enable CMD_EXT4 \
+    --enable CMD_FS_GENERIC --enable CMD_ITEST --enable CMD_BOOTEFI_BINARY \
+    --enable EFI_LOAD_FILE2_INITRD
+make olddefconfig
+for opt in DM_RNG RNG_MSM EFI_RNG_PROTOCOL BUTTON_CMD BUTTON_QCOM_PMIC BUTTON_KEYBOARD BUTTON_REMAP_PHONE_KEYS CMD_BUTTON CMD_BOOTMENU CMD_POWEROFF SYSRESET_CMD_POWEROFF SYSRESET_PSCI CHARSET VIDEO_ANSI CMD_VIDCONSOLE VIDEO_FONT_16X32 CMD_CLS CMD_SLEEP LIB_UUID PHYS_64BIT CMD_SCSI CMD_PART CMD_FS_UUID CMD_FS_GENERIC CMD_EXT4 CMD_ITEST CMD_BOOTEFI_BINARY EFI_LOAD_FILE2_INITRD; do
+    grep -qx "CONFIG_${opt}=y" .config || { echo "Missing CONFIG_${opt}" >&2; exit 1; }
+done
+make -j"${JOBS:-4}"
+gzip -nc u-boot-nodtb.bin > "$out/uboot.gz-dtb"
+cat u-boot.dtb >> "$out/uboot.gz-dtb"
+mkbootimg --header_version 0 --pagesize 4096 --base 0x80000000 \
+    --kernel "$out/uboot.gz-dtb" --output "$out/raphael-debian-uboot.img"
+cd "$out"
+sha256sum raphael-debian-uboot.img > SHA256SUMS

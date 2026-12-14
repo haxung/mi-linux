@@ -1,0 +1,24 @@
+--- a/sound/soc/codecs/wcd-mbhc-v2.c
++++ b/sound/soc/codecs/wcd-mbhc-v2.c
+@@ -1485,16 +1485,12 @@
+ 					 "qcom,mbhc-buttons-vthreshold-microvolt",
+ 					 &cfg->btn_high[0],
+ 					 WCD_MBHC_DEF_BUTTONS);
+-	if (ret)
+-		dev_err(dev, "missing qcom,mbhc-buttons-vthreshold-microvolt entry\n");
++	if (ret && of_property_present(np, "qcom,mbhc-buttons-vthreshold-microvolt"))
++		dev_err(dev, "invalid qcom,mbhc-buttons-vthreshold-microvolt: %d\n", ret);
+ 
+-	for (i = 0; i < WCD_MBHC_DEF_BUTTONS; i++) {
+-		if (ret) /* default voltage */
+-			cfg->btn_high[i] = 500000;
+-		else
+-			/* Micro to Milli Volts */
+-			cfg->btn_high[i] = cfg->btn_high[i]/1000;
+-	}
++	/* btn_high is consumed in millivolts, including the 500 mV fallback. */
++	for (i = 0; i < WCD_MBHC_DEF_BUTTONS; i++)
++		cfg->btn_high[i] = ret ? 500 : cfg->btn_high[i] / 1000;
+ 
+ 	return 0;
+ }

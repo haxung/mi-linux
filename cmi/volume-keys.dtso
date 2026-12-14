@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/dts-v1/;
+/plugin/;
+
+/* The J2 Linux tree exposes PM8150 separately from the vendor PMIC nodes. */
+&{/soc/spmi@c440000/pmic@0/pon@800} {
+	resin {
+		compatible = "qcom,pm8941-resin";
+		interrupts = <0 8 1 3>; /* SPMI USID 0, PON RESIN, both edges */
+		debounce = <15625>;
+		bias-pull-up;
+		linux,code = <114>; /* KEY_VOLUMEDOWN */
+	};
+};
+
+&{/soc/spmi@c440000/pmic@0} {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	cmi_key_gpios: gpio@c000 {
+		compatible = "qcom,pm8150-gpio", "qcom,spmi-gpio";
+		reg = <0xc000>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-ranges = <&cmi_key_gpios 0 0 10>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		#address-cells = <0>;
+
+		cmi_volume_up_pin: volume-up-state {
+			pins = "gpio6";
+			function = "normal";
+			input-enable;
+			bias-pull-up;
+			power-source = <1>;
+		};
+	};
+};
+
+&{/} {
+	cmi-volume-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&cmi_volume_up_pin>;
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&cmi_key_gpios 6 1>; /* active low */
+			linux,code = <115>; /* KEY_VOLUMEUP */
+			debounce-interval = <15>;
+		};
+	};
+};

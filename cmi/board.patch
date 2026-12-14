@@ -1,0 +1,160 @@
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+@@ -683,6 +683,10 @@
+ static int dpu_encoder_phys_cmd_wait_for_commit_done(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
++	/* Disable commits have no active command encoder to flush. */
++	if (phys_enc->enable_state == DPU_ENC_DISABLED)
++		return -EWOULDBLOCK;
++
+ 	/* only required for master controller */
+ 	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
+ 		return 0;
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -202,7 +202,7 @@
+ 
+ 	mutex_lock(&init_lock);
+ 
+-	if (!priv->gpu)
++	if (priv->gpu_pdev && !priv->gpu)
+ 		priv->gpu = adreno_load_gpu(dev);
+ 
+ 	mutex_unlock(&init_lock);
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -306,10 +306,14 @@
+ 	irq_set_chained_handler_and_data(irq, NULL, NULL);
+ }
+ 
+-static int msm_mdss_reset(struct device *dev)
++int msm_mdss_reset(struct device *dev, bool phy_ready)
+ {
+ 	struct reset_control *reset;
+ 
++	/* On SM8250 the DSI clock provider first adopts the firmware clock tree. */
++	if (phy_ready != !!of_device_is_compatible(dev->of_node, "qcom,sm8250-mdss"))
++		return 0;
++
+ 	reset = reset_control_get_optional_exclusive(dev, NULL);
+ 	if (!reset) {
+ 		/* Optional reset not specified */
+@@ -369,7 +373,7 @@
+ 	int ret;
+ 	int irq;
+ 
+-	ret = msm_mdss_reset(&pdev->dev);
++	ret = msm_mdss_reset(&pdev->dev, false);
+ 	if (ret)
+ 		return ERR_PTR(ret);
+ 
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -416,6 +416,7 @@
+ #endif
+ 
+ #ifdef CONFIG_DRM_MSM_MDSS
++int msm_mdss_reset(struct device *dev, bool phy_ready);
+ void msm_mdss_register(void);
+ void msm_mdss_unregister(void);
+ #else
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -1151,6 +1151,13 @@
+ 	dpu_kms = to_dpu_kms(kms);
+ 	dev = dpu_kms->dev;
+ 
++	/* Quiesce inherited scanout before attaching the display IOMMU domain. */
++	if (dev->dev->parent) {
++		rc = msm_mdss_reset(dev->dev->parent, true);
++		if (rc)
++			return rc;
++	}
++
+ 	dev->mode_config.cursor_width = 512;
+ 	dev->mode_config.cursor_height = 512;
+ 
+--- a/drivers/soc/qcom/ubwc_config.c
++++ b/drivers/soc/qcom/ubwc_config.c
+@@ -158,6 +158,7 @@
+ 	{ .compatible = "qcom,sm7225", .data = &ubwc_2_0_hbb14, },
+ 	{ .compatible = "qcom,sm7325", .data = &ubwc_3_1_hbb14, },
+ 	{ .compatible = "qcom,sm8150", .data = &ubwc_3_0_hbb15, },
++	{ .compatible = "qcom,kona", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8250", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8350", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8450", .data = &ubwc_4_0_hbb16, },
+--- a/drivers/regulator/qcom-rpmh-regulator.c
++++ b/drivers/regulator/qcom-rpmh-regulator.c
+@@ -481,6 +481,58 @@
+ 	.is_enabled		= rpmh_regulator_is_enabled,
+ };
+ 
++/*
++ * The cmi CNSS board data specifies millivolt RPMh votes between two
++ * selectors. Keep the native selectors and insert only the firmware vote
++ * attested for this particular resource. This describes the request sent
++ * to the VRM, not an extra physical operating point in the PMIC.
++ */
++static int cmi_add_wlan_vote(struct device *dev, struct device_node *node,
++                             const char *resource, struct regulator_desc *desc)
++{
++	static const struct {
++		const char *resource;
++		u32 uv;
++	} votes[] = {
++		{ "smpa5", 1900000 }, { "smpa6", 950000 },
++		{ "smpc8", 1350000 }, { "smpf2", 950000 },
++	};
++	const struct linear_range *old;
++	struct linear_range *ranges;
++	unsigned int i, split;
++	u32 uv;
++
++	if (!of_property_present(node, "xiaomi,cmi-wlan-vote-microvolt"))
++		return 0;
++	if (of_property_read_u32(node, "xiaomi,cmi-wlan-vote-microvolt", &uv))
++		return -EINVAL;
++	for (i = 0; i < ARRAY_SIZE(votes); i++)
++		if (!strcmp(resource, votes[i].resource) && uv == votes[i].uv)
++			break;
++	if (i == ARRAY_SIZE(votes) || desc->n_linear_ranges != 1)
++		return -EINVAL;
++
++	old = desc->linear_ranges;
++	if (old->min_sel || !old->step || uv <= old->min ||
++	    uv >= old->min + old->max_sel * old->step)
++		return -EINVAL;
++	if (!((uv - old->min) % old->step))
++		return 0;
++	split = DIV_ROUND_UP(uv - old->min, old->step);
++	ranges = devm_kcalloc(dev, 3, sizeof(*ranges), GFP_KERNEL);
++	if (!ranges)
++		return -ENOMEM;
++	ranges[0] = *old;
++	ranges[0].max_sel = split - 1;
++	ranges[1] = (struct linear_range)LINEAR_RANGE(uv, split, split, 0);
++	ranges[2] = (struct linear_range)LINEAR_RANGE(old->min + split * old->step,
++			split + 1, old->max_sel + 1, old->step);
++	desc->linear_ranges = ranges;
++	desc->n_linear_ranges = 3;
++	desc->n_voltages++;
++	return 0;
++}
++
+ /**
+  * rpmh_regulator_init_vreg() - initialize all attributes of an rpmh-regulator
+  * @vreg:		Pointer to the individual rpmh-regulator resource
+@@ -549,6 +601,11 @@
+ 		vreg->rdesc.n_voltages = rpmh_data->hw_data->n_voltages;
+ 	}
+ 
++	ret = cmi_add_wlan_vote(dev, node, rpmh_resource_name, &vreg->rdesc);
++	if (ret)
++		return dev_err_probe(dev, ret, "invalid WLAN vote for %s\n",
++				     rpmh_resource_name);
++
+ 	vreg->always_wait_for_ack = of_property_read_bool(node,
+ 						"qcom,always-wait-for-ack");
+ 

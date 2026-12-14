@@ -1,0 +1,70 @@
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -5,6 +5,7 @@
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <sound/soc.h>
++#include <sound/cs35l41.h>
+ #include <sound/soc-dapm.h>
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+@@ -71,6 +72,50 @@
+ 	return 0;
+ }
+ 
++static int cmi_speakers_startup(struct snd_soc_pcm_runtime *rtd,
++			       struct snd_soc_dai *cpu_dai)
++{
++	struct snd_soc_dai *codec_dai;
++	int i, ret;
++
++	if (rtd->dai_link->num_codecs != 2)
++		return -EINVAL;
++
++	ret = snd_soc_dai_set_sysclk(cpu_dai, Q6AFE_LPASS_CLK_ID_TER_MI2S_IBIT,
++				     MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++	if (ret < 0)
++		return ret;
++	ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_BP_FP);
++	if (ret < 0)
++		return ret;
++
++	for_each_rtd_codec_dais(rtd, i, codec_dai) {
++		/* The cmi link lists SPK first and RCV second. Each DAC uses ASPRX1. */
++		unsigned int rx_slots[] = { i, 1 - i };
++
++		if (!of_device_is_compatible(codec_dai->dev->of_node, "cirrus,cs35l41"))
++			return -EINVAL;
++		ret = snd_soc_dai_set_fmt(codec_dai, SND_SOC_DAIFMT_BC_FC |
++					  SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S);
++		if (ret < 0)
++			return ret;
++		ret = snd_soc_dai_set_channel_map(codec_dai, 0, NULL,
++						  ARRAY_SIZE(rx_slots), rx_slots);
++		if (ret < 0)
++			return ret;
++		ret = snd_soc_dai_set_sysclk(codec_dai, CS35L41_CLKID_SCLK,
++					     MI2S_BCLK_RATE, SND_SOC_CLOCK_IN);
++		if (ret < 0)
++			return ret;
++		ret = snd_soc_component_set_sysclk(codec_dai->component,
++						   CS35L41_CLKID_SCLK, 0,
++						   MI2S_BCLK_RATE, SND_SOC_CLOCK_IN);
++		if (ret < 0)
++			return ret;
++	}
++	return 0;
++}
++
+ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ {
+ 	unsigned int fmt = SND_SOC_DAIFMT_BP_FP;
+@@ -97,6 +142,8 @@
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+ 		break;
+ 	case TERTIARY_MI2S_RX:
++		if (!strcmp(rtd->card->name, "cmi-speakers"))
++			return cmi_speakers_startup(rtd, cpu_dai);
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+ 		snd_soc_dai_set_sysclk(cpu_dai,
+ 			Q6AFE_LPASS_CLK_ID_TER_MI2S_IBIT,

@@ -1,0 +1,48 @@
+--- a/drivers/rtc/rtc-pm8xxx.c
++++ b/drivers/rtc/rtc-pm8xxx.c
+@@ -48,6 +48,16 @@
+ 	unsigned int alarm_en;
+ };
+ 
++/* On J2 the PMIC counts elapsed seconds across power-offs. The paired
++ * reference comes from the device's own NTP-synchronised Fedora root.
++ */
++static unsigned int cmi_ref_counter;
++module_param(cmi_ref_counter, uint, 0444);
++MODULE_PARM_DESC(cmi_ref_counter, "J2 hardware counter at UTC calibration");
++static unsigned int cmi_ref_utc;
++module_param(cmi_ref_utc, uint, 0444);
++MODULE_PARM_DESC(cmi_ref_utc, "J2 Unix time at calibration");
++
+ struct qcom_uefi_rtc_info {
+ 	__le32	offset_gps;
+ 	u8	reserved[8];
+@@ -556,6 +566,7 @@
+ 	{ .compatible = "qcom,pm8921-rtc", .data = &pm8921_regs },
+ 	{ .compatible = "qcom,pm8058-rtc", .data = &pm8058_regs },
+ 	{ .compatible = "qcom,pm8941-rtc", .data = &pm8941_regs },
++	{ .compatible = "xiaomi,cmi-pm8150-rtc", .data = &pm8941_regs },
+ 	{ .compatible = "qcom,pmk8350-rtc", .data = &pmk8350_regs },
+ 	{ },
+ };
+@@ -565,6 +576,20 @@
+ {
+ 	int rc;
+ 
++	if (of_device_is_compatible(rtc_dd->dev->of_node, "xiaomi,cmi-pm8150-rtc")) {
++		u32 raw;
++
++		if (!cmi_ref_counter || cmi_ref_utc < cmi_ref_counter)
++			return dev_err_probe(rtc_dd->dev, -EINVAL, "missing RTC calibration\n");
++		rc = pm8xxx_rtc_read_raw(rtc_dd, &raw);
++		if (rc)
++			return rc;
++		if (raw < cmi_ref_counter || raw - cmi_ref_counter > U32_MAX - cmi_ref_utc)
++			return dev_err_probe(rtc_dd->dev, -ERANGE, "RTC counter requires recalibration\n");
++		rtc_dd->offset = cmi_ref_utc - cmi_ref_counter;
++		return 0;
++	}
++
+ 	rtc_dd->nvmem_cell = devm_nvmem_cell_get(rtc_dd->dev, "offset");
+ 	if (IS_ERR(rtc_dd->nvmem_cell)) {
+ 		rc = PTR_ERR(rtc_dd->nvmem_cell);

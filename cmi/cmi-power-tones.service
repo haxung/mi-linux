@@ -1,0 +1,13 @@
+[Unit]
+Description=cmi external power connection sounds
+Requires=cmi-speakers.service
+After=cmi-speakers.service cmi-boot-tones.service
+ConditionPathExistsGlob=/sys/bus/platform/drivers/cmi-charge/*/usb_present
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/libexec/cmi-power-tones.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

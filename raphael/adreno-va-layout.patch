@@ -1,0 +1,55 @@
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
+@@ -188,7 +188,8 @@
+ {
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+ 
+-	if (adreno_gpu->info->quirks & ADRENO_QUIRK_VA_64K_PAD)
++	if (to_msm_vm(vm)->managed &&
++	    (adreno_gpu->info->quirks & ADRENO_QUIRK_VA_64K_PAD))
+ 		to_msm_vm(vm)->va_pad = SZ_64K;
+ }
+ 
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -2393,13 +2393,7 @@
+ 	vm = msm_gem_vm_create(gpu->dev, mmu, "gpu", ADRENO_VM_START,
+ 			       adreno_private_vm_size(gpu), kernel_managed);
+ 
+-	/*
+-	 * Set va_pad on every VM.  Kernel-managed VMs align their iova
+-	 * allocations to 64K; user-managed (VM_BIND) VMs keep the
+-	 * userspace-chosen address untouched and the pad is realized as
+-	 * extra mappings below the VMA in msm_gem_vma_map(), so it cannot
+-	 * collide with userspace's packed VA layout.
+-	 */
++	/* VM_BIND clients manage the entire VA layout, including alignment. */
+ 	if (!IS_ERR(vm))
+ 		adreno_gem_vm_set_va_pad(gpu, vm);
+ 
+--- a/drivers/gpu/drm/msm/msm_gem_vma.c
++++ b/drivers/gpu/drm/msm/msm_gem_vma.c
+@@ -474,17 +474,18 @@
+ 		return ERR_PTR(-ENOMEM);
+ 
+ 	if (vm->managed) {
+-		u64 align = vm->va_pad ? vm->va_pad : PAGE_SIZE;
++		u64 align = PAGE_SIZE;
+ 
+ 		BUG_ON(offset != 0);
+ 		BUG_ON(!obj);  /* NULL mappings not valid for kernel managed VM */
+ 
+ 		/*
+-		 * Align the iova to @va_pad (64K on A640) so the buffer base is
+-		 * itself aligned.  Since drm_mm forces each node to an aligned
+-		 * start, buffers never share a 64K slot, and a CCU read at
+-		 * (base & ~(va_pad - 1)) == base lands inside the mapped buffer.
++		 * Keep the CCU alignment for driver-selected addresses. A fixed
++		 * GEM_INFO_SET_IOVA range can be only page aligned.
+ 		 */
++		if (vm->va_pad && range_end - range_start > obj->size)
++			align = vm->va_pad;
++
+ 		ret = drm_mm_insert_node_in_range(&vm->mm, &vma->node,
+ 						obj->size, align, 0,
+ 						range_start, range_end, 0);

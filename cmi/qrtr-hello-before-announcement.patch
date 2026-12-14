@@ -1,0 +1,55 @@
+--- a/net/qrtr/af_qrtr.c
++++ b/net/qrtr/af_qrtr.c
+@@ -391,7 +391,7 @@
+ 		else
+ 			kfree_skb(skb);
+ 		if (!rc && type == QRTR_TYPE_HELLO)
+-			node->hello_sent = true;
++			WRITE_ONCE(node->hello_sent, true);
+ 		mutex_unlock(&node->ep_lock);
+ 	}
+ 	/* Need to ensure that a subsequent message carries the otherwise lost
+@@ -545,7 +545,25 @@
+ 
+ 	if (cb->type == QRTR_TYPE_HELLO) {
+ 		/* Pairs with smp_load_acquire() in qrtr_hello_work() */
++		const struct qrtr_ctrl_pkt *pkt = (const void *)skb->data;
++
+ 		smp_store_release(&node->hello_rcvd, true);
++
++		/* A direct peer can greet us before our HELLO is transmitted.
++		 * say_hello notifies the name service after transmission. An
++		 * earlier notification would make NEW_SERVER fail with EAGAIN.
++		 * Keep normal delivery for bridged peers and RX confirmations.
++		 */
++		if (!READ_ONCE(node->hello_sent) && cb->src_node == READ_ONCE(node->nid) &&
++		    cb->src_port == QRTR_PORT_CTRL && cb->dst_port == QRTR_PORT_CTRL &&
++		    !cb->confirm_rx && size >= sizeof(pkt->cmd) &&
++		    pkt->cmd == cpu_to_le32(QRTR_TYPE_HELLO)) {
++			pr_debug("qrtr: deferring peer %u announcement until local HELLO\n",
++				 cb->src_node);
++			schedule_delayed_work(&node->say_hello, 0);
++			consume_skb(skb);
++			return 0;
++		}
+ 	}
+ 
+ 	if (cb->type == QRTR_TYPE_RESUME_TX) {
+@@ -666,7 +684,7 @@
+ 	struct qrtr_node *node = ep->node;
+ 
+ 	mutex_lock(&node->ep_lock);
+-	node->hello_sent = false;
++	WRITE_ONCE(node->hello_sent, false);
+ 	mutex_unlock(&node->ep_lock);
+ 
+ 	schedule_delayed_work(&node->say_hello, 0);
+@@ -698,7 +716,7 @@
+ 	node->nid = QRTR_EP_NID_AUTO;
+ 	node->ep = ep;
+ 
+-	node->hello_sent = false;
++	WRITE_ONCE(node->hello_sent, false);
+ 	INIT_DELAYED_WORK(&node->say_hello, qrtr_hello_work);
+ 
+ 	xa_init(&node->qrtr_tx_flow);

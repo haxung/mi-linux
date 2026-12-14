@@ -1,0 +1,55 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+export PATH="$PATH:/usr/sbin:/sbin"
+if [[ $# != 3 ]]; then
+    echo "Usage: $0 {trial|install|userdata} IMAGE SHA256" >&2
+    exit 2
+fi
+mode=$1
+img=$2
+sum=$3
+fb=(fastboot -s "${ANDROID_SERIAL:?set locally from fastboot devices}")
+[[ $mode = trial || $mode = install || $mode = userdata ]]
+[[ $sum =~ ^[0-9a-f]{64}$ && -f $img ]]
+# Fastboot must receive the bytes that were checked, even if the source is rebuilt.
+checked=$(mktemp)
+trap 'rm -f -- "$checked"' EXIT
+cp --reflink=auto --sparse=always -- "$img" "$checked"
+[[ $(sha256sum < "$checked" | cut -d' ' -f1) = "$sum" ]] || { echo "SHA-256 mismatch" >&2; exit 1; }
+if [[ $mode = userdata ]]; then
+    [[ $(blkid -p -s TYPE -o value "$checked") = ext4 ]] || { echo "Expected raw ext4 userdata image" >&2; exit 1; }
+else
+    [[ $(head -c8 "$checked") = 'ANDROID!' ]]
+fi
+"${fb[@]}" getvar product 2>&1 | grep -Fx 'product: cmi'
+"${fb[@]}" getvar unlocked 2>&1 | grep -Fx 'unlocked: yes'
+case $mode in
+    trial)
+        "${fb[@]}" boot "$checked"
+        ;;
+    install)
+        read -r -p '临时启动已验收、回退镜像已离机备份？输入 WRITE-cmi-boot 继续：' answer
+        [[ $answer = WRITE-cmi-boot ]]
+        "${fb[@]}" flash boot "$checked"
+        "${fb[@]}" reboot
+        ;;
+    userdata)
+        reply=$("${fb[@]}" getvar partition-size:userdata 2>&1)
+        capacity=$(sed -nE 's/^partition-size:userdata:[[:space:]]+([^[:space:]]+)[[:space:]]*$/\1/p' <<< "$reply")
+        bytes=$(stat -c %s "$checked")
+        if [[ $capacity =~ ^0[xX][0-9a-fA-F]{1,16}$ ]]; then
+            limit=$((16#${capacity:2}))
+        elif [[ $capacity =~ ^[0-9]{1,18}$ ]]; then
+            limit=$((10#$capacity))
+        else
+            echo "Cannot determine userdata capacity" >&2
+            exit 1
+        fi
+        (( limit >= bytes )) || { echo "Image exceeds userdata capacity" >&2; exit 1; }
+        printf '设备 %s，userdata 容量 %s 字节，镜像 %s 字节。\n' "$ANDROID_SERIAL" "$limit" "$bytes"
+        read -r -p '整卷写入将覆盖 userdata。已核对离机备份？输入 WRITE-cmi-userdata 继续：' answer
+        [[ $answer = WRITE-cmi-userdata ]]
+        "${fb[@]}" flash userdata "$checked"
+        ;;
+esac

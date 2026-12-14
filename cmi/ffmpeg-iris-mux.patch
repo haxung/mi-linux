@@ -1,0 +1,198 @@
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -511,15 +511,30 @@
+ 
+ int ff_v4l2_buffer_buf_to_avpkt(AVPacket *pkt, V4L2Buffer *avbuf)
+ {
++    AVBufferRef *mapped = NULL;
++    unsigned int used, offset = 0;
+     int ret;
+ 
+     av_packet_unref(pkt);
+-    ret = v4l2_buf_to_bufref(avbuf, 0, &pkt->buf);
+-    if (ret)
++    ret = v4l2_buf_to_bufref(avbuf, 0, &mapped);
++    if (ret < 0)
+         return ret;
+ 
+-    pkt->size = V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type) ? avbuf->buf.m.planes[0].bytesused : avbuf->buf.bytesused;
+-    pkt->data = pkt->buf->data;
++    used = avbuf->buf.bytesused;
++    if (V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type)) {
++        used = avbuf->planes[0].bytesused;
++        offset = avbuf->planes[0].data_offset;
++    }
++    /* A muxer can retain packets while waiting for other streams. Return
++     * each capture buffer promptly and give the packet its own padding. */
++    if (used < offset || used > avbuf->plane_info[0].length || used - offset > INT_MAX) {
++        ret = AVERROR_INVALIDDATA;
++        goto done;
++    }
++    ret = av_new_packet(pkt, used - offset);
++    if (ret < 0)
++        goto done;
++    memcpy(pkt->data, mapped->data, pkt->size);
+ 
+     if (avbuf->buf.flags & V4L2_BUF_FLAG_KEYFRAME)
+         pkt->flags |= AV_PKT_FLAG_KEY;
+@@ -531,7 +546,9 @@
+ 
+     pkt->dts = pkt->pts = v4l2_get_pts(avbuf);
+ 
+-    return 0;
++done:
++    av_buffer_unref(&mapped);
++    return ret;
+ }
+ 
+ int ff_v4l2_buffer_avpkt_to_buf(const AVPacket *pkt, V4L2Buffer *out)
+--- a/libavcodec/v4l2_m2m_enc.c
++++ b/libavcodec/v4l2_m2m_enc.c
+@@ -24,6 +24,8 @@
+ #include <linux/videodev2.h>
+ #include <sys/ioctl.h>
+ #include <search.h>
++#include "libavutil/mem.h"
++#include "bsf.h"
+ #include "encode.h"
+ #include "libavcodec/avcodec.h"
+ #include "libavutil/pixdesc.h"
+@@ -193,7 +195,7 @@
+         v4l2_set_timeperframe(s, avctx->framerate.den, avctx->framerate.num);
+ 
+     /* set ext ctrls */
+-    v4l2_set_ext_ctrl(s, MPEG_CID(HEADER_MODE), MPEG_VIDEO(HEADER_MODE_SEPARATE), "header mode", 0);
++    v4l2_set_ext_ctrl(s, MPEG_CID(HEADER_MODE), MPEG_VIDEO(HEADER_MODE_JOINED_WITH_1ST_FRAME), "header mode", 0);
+     v4l2_set_ext_ctrl(s, MPEG_CID(BITRATE) , avctx->bit_rate, "bit rate", 1);
+     v4l2_set_ext_ctrl(s, MPEG_CID(FRAME_RC_ENABLE), 1, "frame level rate control", 0);
+     v4l2_set_ext_ctrl(s, MPEG_CID(GOP_SIZE), avctx->gop_size,"gop size", 1);
+@@ -284,6 +286,49 @@
+     return ff_v4l2_context_enqueue_frame(output, frame);
+ }
+ 
++/* MP4 and Matroska need codec parameters before the first picture is muxed.
++ * Use the same Annex B parameter-set parser as the FFmpeg bitstream filter. */
++static int v4l2_global_header(AVCodecContext *avctx, AVPacket *pkt)
++{
++    const AVBitStreamFilter *filter = av_bsf_get_by_name("extract_extradata");
++    AVBSFContext *bsf = NULL;
++    const uint8_t *data;
++    size_t size;
++    int ret;
++
++    if (!filter)
++        return AVERROR_BSF_NOT_FOUND;
++    ret = av_bsf_alloc(filter, &bsf);
++    if (ret < 0)
++        return ret;
++    bsf->time_base_in = avctx->time_base;
++    bsf->par_in->codec_id = avctx->codec_id;
++    bsf->par_in->codec_type = AVMEDIA_TYPE_VIDEO;
++    ret = av_opt_set_int(bsf->priv_data, "remove", 1, 0);
++    if (ret < 0 || (ret = av_bsf_init(bsf)) < 0 ||
++        (ret = av_bsf_send_packet(bsf, pkt)) < 0 ||
++        (ret = av_bsf_receive_packet(bsf, pkt)) < 0)
++        goto done;
++
++    data = av_packet_get_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, &size);
++    if (data) {
++        if (size >= INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) {
++            ret = AVERROR_INVALIDDATA;
++            goto done;
++        }
++        avctx->extradata = av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE);
++        if (!avctx->extradata) {
++            ret = AVERROR(ENOMEM);
++            goto done;
++        }
++        memcpy(avctx->extradata, data, size);
++        avctx->extradata_size = size;
++    }
++done:
++    av_bsf_free(&bsf);
++    return ret;
++}
++
+ static int v4l2_receive_packet(AVCodecContext *avctx, AVPacket *avpkt)
+ {
+     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
+@@ -328,7 +373,20 @@
+     }
+ 
+ dequeue:
+-    return ff_v4l2_context_dequeue_packet(capture, avpkt);
++    ret = ff_v4l2_context_dequeue_packet(capture, avpkt);
++    if (ret < 0)
++        return ret;
++    if ((avctx->flags & AV_CODEC_FLAG_GLOBAL_HEADER) && !avctx->extradata_size &&
++        (avctx->codec_id == AV_CODEC_ID_H264 || avctx->codec_id == AV_CODEC_ID_HEVC)) {
++        ret = v4l2_global_header(avctx, avpkt);
++        if (ret < 0)
++            return ret;
++        if (!avpkt->size) {
++            av_packet_unref(avpkt);
++            goto dequeue;
++        }
++    }
++    return 0;
+ }
+ 
+ static av_cold int v4l2_encode_init(AVCodecContext *avctx)
+@@ -419,6 +477,9 @@
+         .version    = LIBAVUTIL_VERSION_INT, \
+     };
+ 
++/* The linear input format on the cmi Iris H.264 and HEVC encoder is NV12. */
++static const enum AVPixelFormat cmi_iris_formats[] = { AV_PIX_FMT_NV12, AV_PIX_FMT_NONE };
++
+ #define M2MENC(NAME, LONGNAME, OPTIONS_NAME, CODEC) \
+     M2MENC_CLASS(NAME, OPTIONS_NAME) \
+     const FFCodec ff_ ## NAME ## _v4l2m2m_encoder = { \
+@@ -426,6 +487,7 @@
+         CODEC_LONG_NAME("V4L2 mem2mem " LONGNAME " encoder wrapper"), \
+         .p.type         = AVMEDIA_TYPE_VIDEO, \
+         .p.id           = CODEC , \
++        CODEC_PIXFMTS_ARRAY((CODEC == AV_CODEC_ID_H264 || CODEC == AV_CODEC_ID_HEVC) ? cmi_iris_formats : NULL), \
+         .priv_data_size = sizeof(V4L2m2mPriv), \
+         .p.priv_class   = &v4l2_m2m_ ## NAME ##_enc_class, \
+         .init           = v4l2_encode_init, \
+--- a/fftools/ffmpeg_enc.c
++++ b/fftools/ffmpeg_enc.c
+@@ -52,6 +52,7 @@
+ 
+     int opened;
+     int attach_par;
++    int mux_init_pending;
+ 
+     Scheduler      *sch;
+     unsigned        sch_idx;
+@@ -357,6 +358,15 @@
+         enc_ctx->codec_id != AV_CODEC_ID_CODEC2 /* don't complain about 700 bit/s modes */)
+         av_log(e, AV_LOG_WARNING, "The bitrate parameter is set too low."
+                                     " It takes bits/s as argument, not kbits/s\n");
++
++    /* Iris supplies parameter sets when it returns the first encoded
++     * picture. A muxer such as Matroska needs them in write_header(). */
++    if ((enc_ctx->flags & AV_CODEC_FLAG_GLOBAL_HEADER) && !enc_ctx->extradata_size &&
++        (enc_ctx->codec_id == AV_CODEC_ID_H264 || enc_ctx->codec_id == AV_CODEC_ID_HEVC) &&
++        enc->wrapper_name && !strcmp(enc->wrapper_name, "v4l2m2m")) {
++        ep->mux_init_pending = 1;
++        return frame_samples;
++    }
+ 
+     ret = of_stream_init(of, ost, enc_ctx);
+     if (ret < 0)
+@@ -665,6 +675,13 @@
+ 
+         pkt->time_base = enc->time_base;
+ 
++        if (ep->mux_init_pending && (ret >= 0 || ret == AVERROR_EOF)) {
++            int err = of_stream_init(of, ost, enc);
++            if (err < 0)
++                return err;
++            ep->mux_init_pending = 0;
++        }
++
+         /* if two pass, output log on success and EOF */
+         if ((ret >= 0 || ret == AVERROR_EOF) && ost->logfile && enc->stats_out)
+             fprintf(ost->logfile, "%s", enc->stats_out);
