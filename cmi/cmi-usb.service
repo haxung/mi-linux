@@ -1,0 +1,9 @@
+[Unit]
+Description=cmi USB NCM maintenance link
+After=systemd-modules-load.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cmi-usb-network
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

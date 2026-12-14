@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* SM8250 LPASS blocks derived from Linux sm8250.dtsi.
+ * Copyright (c) 2020, The Linux Foundation. All rights reserved.
+ * J2 uses PM8150 S4, PM8150L BOB and active-low TLMM GPIO32.
+ * Apply to the cmi-speakers + Bluetooth Fedora J2 device tree.
+ */
+&{/soc/pinctrl@f100000} {
+	/* Release only the codec reset line from the Bluetooth tree's reserved ranges. */
+	gpio-reserved-ranges = <0 12>, <13 3>, <22 10>, <33 11>, <46 20>,
+			       <67 12>, <82 30>, <115 4>, <121 12>, <134 1>,
+			       <136 1>, <138 43>;
+};
+
+&{/} {
+	cmi_wcd: audio-codec {
+		compatible = "qcom,wcd9380-codec";
+		#sound-dai-cells = <1>;
+		reset-gpios = <&{/soc/pinctrl@f100000} 32 1>;
+		vdd-buck-supply = <&{/soc/rsc@18200000/regulators-0/smps4}>;
+		vdd-rxtx-supply = <&{/soc/rsc@18200000/regulators-0/smps4}>;
+		vdd-io-supply = <&{/soc/rsc@18200000/regulators-0/smps4}>;
+		vdd-mic-bias-supply = <&{/soc/rsc@18200000/regulators-1/bob}>;
+		qcom,micbias1-microvolt = <2750000>;
+		qcom,micbias2-microvolt = <2750000>;
+		qcom,micbias3-microvolt = <2750000>;
+		qcom,micbias4-microvolt = <2750000>;
+		qcom,rx-device = <&wcd_rx>;
+		qcom,tx-device = <&wcd_tx>;
+	};
+};
+
+&{/soc/remoteproc@17300000/glink-edge/apr/service@7/dais} {
+	dai@1 {
+		reg = <1>; /* MultiMedia2 */
+		direction = <1>; /* Q6ASM_DAI_TX */
+	};
+};
+
+&{/soc/remoteproc@17300000/glink-edge/apr/service@4/dais} {
+	dai@78 {
+		reg = <120>; /* TX_CODEC_DMA_TX_3 */
+	};
+};
+
+&{/sound-cmi} {
+	audio-routing = "AMIC1", "MIC BIAS1",
+			"AMIC2", "MIC BIAS2",
+			"AMIC3", "MIC BIAS3",
+			"AMIC4", "MIC BIAS3",
+			"AMIC5", "MIC BIAS4",
+			"TX SWR_ADC0", "ADC1_OUTPUT",
+			"TX SWR_ADC1", "ADC2_OUTPUT",
+			"TX SWR_ADC2", "ADC3_OUTPUT",
+			"TX SWR_ADC3", "ADC4_OUTPUT";
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu { sound-dai = <&{/soc/remoteproc@17300000/glink-edge/apr/service@7/dais} 1>; };
+	};
+
+	wcd-capture-dai-link {
+		link-name = "WCD Capture";
+		cpu { sound-dai = <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/dais} 120>; };
+		platform { sound-dai = <&{/soc/remoteproc@17300000/glink-edge/apr/service@8/routing}>; };
+		codec { sound-dai = <&cmi_wcd 1>, <&swr2 0>, <&txmacro 0>; };
+	};
+};
+
+&{/soc} {
+	vamacro: codec@3370000 {
+		compatible = "qcom,sm8250-lpass-va-macro";
+		qcom,dmic-sample-rate = <600000>;
+		reg = <0x03370000 0x1000>;
+		clocks = <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 57 1>,
+			<&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 102 1>,
+			<&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 103 1>;
+
+		clock-names = "mclk", "macro", "dcodec";
+
+		#clock-cells = <0>;
+		clock-output-names = "fsgen";
+		#sound-dai-cells = <1>;
+	};
+
+	rxmacro: rxmacro@3200000 {
+		pinctrl-names = "default";
+		pinctrl-0 = <&rx_swr_active>;
+		compatible = "qcom,sm8250-lpass-rx-macro";
+		reg = <0x03200000 0x1000>;
+		status = "okay";
+
+		clocks = <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 57 1>,
+			<&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 58  1>,
+			<&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 102 1>,
+			<&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 103 1>,
+			<&vamacro>;
+
+		clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
+
+		#clock-cells = <0>;
+		clock-output-names = "mclk";
+		#sound-dai-cells = <1>;
+	};
+
+	swr1: soundwire@3210000 {
+		reg = <0x03210000 0x2000>;
+		compatible = "qcom,soundwire-v1.5.1";
+		status = "okay";
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} 0 298 4>;
+		clocks = <&rxmacro>;
+		clock-names = "iface";
+		label = "RX";
+		qcom,din-ports = <0>;
+		qcom,dout-ports = <5>;
+
+		qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x1f 0x1f 0x07 0x00>;
+		qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x00>;
+		qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00>;
+		qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff>;
+		qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff>;
+		qcom,ports-word-length =	/bits/ 8 <0x01 0x07 0x04 0xff 0xff>;
+		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0x00 0x01 0xff 0xff>;
+		qcom,ports-lane-control =	/bits/ 8 <0x01 0x00 0x00 0x00 0x00>;
+		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0x00>;
+
+		#sound-dai-cells = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+		wcd_rx: codec@0,4 {
+			compatible = "sdw20217010d00";
+			reg = <0 4>;
+			qcom,rx-port-mapping = <1 2 3 4 5>;
+		};
+	};
+
+	txmacro: txmacro@3220000 {
+		pinctrl-names = "default";
+		pinctrl-0 = <&tx_swr_active>;
+		compatible = "qcom,sm8250-lpass-tx-macro";
+		reg = <0x03220000 0x1000>;
+		status = "okay";
+
+		clocks = <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 57 1>,
+			 <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 58  1>,
+			 <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 102 1>,
+			 <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 103 1>,
+			 <&vamacro>;
+
+		clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
+
+		#clock-cells = <0>;
+		clock-output-names = "mclk";
+		#sound-dai-cells = <1>;
+	};
+
+	swr2: soundwire@3230000 {
+		reg = <0x03230000 0x2000>;
+		compatible = "qcom,soundwire-v1.5.1";
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} 0 297 4>;
+		interrupt-names = "core";
+		status = "okay";
+
+		clocks = <&txmacro>;
+		clock-names = "iface";
+		label = "TX";
+
+		qcom,din-ports = <5>;
+		qcom,dout-ports = <0>;
+		qcom,ports-sinterval-low =	/bits/ 8 <0xff 0x01 0x01 0x03 0x03>;
+		qcom,ports-offset1 =		/bits/ 8 <0xff 0x01 0x00 0x02 0x00>;
+		qcom,ports-offset2 =		/bits/ 8 <0xff 0x00 0x00 0x00 0x00>;
+		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-hstart =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-hstop =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-word-length =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-lane-control =	/bits/ 8 <0xff 0x00 0x01 0x00 0x01>;
+		#sound-dai-cells = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+		wcd_tx: codec@0,3 {
+			compatible = "sdw20217010d00";
+			reg = <0 3>;
+			qcom,tx-port-mapping = <2 3 4 5>;
+		};
+	};
+
+	lpass_tlmm: pinctrl@33c0000 {
+		compatible = "qcom,sm8250-lpass-lpi-pinctrl";
+		reg = <0x033c0000 0x20000>,
+		      <0x03550000 0x10000>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-ranges = <&lpass_tlmm 0 0 14>;
+
+		clocks = <&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 102 1>,
+			<&{/soc/remoteproc@17300000/glink-edge/apr/service@4/clock-controller} 103 1>;
+		clock-names = "core", "audio";
+
+		rx_swr_active: rx-swr-active-state {
+			clk-pins {
+				pins = "gpio3";
+				function = "swr_rx_clk";
+				drive-strength = <2>;
+				slew-rate = <1>;
+				bias-disable;
+			};
+
+			data-pins {
+				pins = "gpio4", "gpio5";
+				function = "swr_rx_data";
+				drive-strength = <2>;
+				slew-rate = <1>;
+				bias-bus-hold;
+			};
+		};
+
+		tx_swr_active: tx-swr-active-state {
+			clk-pins {
+				pins = "gpio0";
+				function = "swr_tx_clk";
+				drive-strength = <2>;
+				slew-rate = <1>;
+				bias-disable;
+			};
+
+			data-pins {
+				pins = "gpio1", "gpio2";
+				function = "swr_tx_data";
+				drive-strength = <2>;
+				slew-rate = <1>;
+				bias-bus-hold;
+			};
+		};
+	};
+};

@@ -1,0 +1,14 @@
+[Unit]
+Description=Show Tux on the cmi display during shutdown
+DefaultDependencies=no
+Before=shutdown.target umount.target
+After=cmi-screen.service
+ConditionPathExists=/dev/fb0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/cmi-shutdown-screen
+TimeoutStartSec=5
+
+[Install]
+WantedBy=poweroff.target reboot.target

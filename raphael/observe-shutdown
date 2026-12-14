@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+umask 077
+
+if [ "$(id -u)" != 0 ] || [ "$#" != 0 ]; then
+    echo 'Run observe-shutdown as root on the phone before rebooting' >&2
+    exit 2
+fi
+
+base=/var/log/raphael-boot-trial
+mkdir -p "$base"
+boot=$(cat /proc/sys/kernel/random/boot_id)
+out=$(mktemp -d "$base/$boot.XXXXXX")
+# Keep collecting after SSH stops and while shutdown.target is being isolated.
+if ! systemd-run --quiet --collect --unit=raphael-shutdown-observer \
+    --property=Type=exec --property=DefaultDependencies=no \
+    --property=IgnoreOnIsolate=yes --property=TimeoutStopSec=2s \
+    /bin/sh -eu -c '
+        umask 077
+        cd "$1"
+        journalctl -b -f -n 0 -o short-monotonic --no-pager \
+            _PID=1 + _TRANSPORT=kernel > exit.journal &
+        reader=$!
+        trap "kill $reader 2>/dev/null || true" EXIT
+        trap "exit 0" INT TERM
+        n=0
+        while [ "$n" -lt 150 ]; do
+            {
+                cut -d" " -f1 /proc/uptime
+                timeout 2 systemctl list-jobs --no-legend --no-pager --plain || true
+                ps -eo state,comm,wchan:32 | awk "\$1 ~ /^D/"
+            } >> exit.jobs
+            sync -d exit.journal exit.jobs
+            n=$((n + 1))
+            sleep 2
+        done
+    ' sh "$out"; then
+    rmdir "$out" 2>/dev/null || true
+    exit 1
+fi
+printf '%s\n' "$out"

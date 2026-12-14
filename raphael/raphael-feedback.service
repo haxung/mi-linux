@@ -1,0 +1,14 @@
+[Unit]
+Description=Raphael boot, shutdown and USB power sounds
+After=alsa-restore.service alsa-state.service rmtfs.service tqftpserv.service pd-mapper.service sound.target
+
+[Service]
+ExecStart=/usr/local/libexec/raphael-feedback monitor
+ExecStop=/usr/local/libexec/raphael-feedback shutdown
+KillMode=mixed
+TimeoutStopSec=12
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

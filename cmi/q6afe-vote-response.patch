@@ -1,0 +1,215 @@
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -50,6 +50,9 @@
+ #define AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST	0x000100f4
+ #define AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST   0x000100f5
+ #define AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST	0x000100f6
++/* J2 firmware can reject early LPASS clock requests just after ADSP starts. */
++#define AFE_CLOCK_STARTUP_STATUS		0x16
++#define AFE_CLOCK_MAX_RETRIES		4
+ 
+ /* I2S config specific */
+ #define AFE_API_VERSION_I2S_CONFIG	0x1
+@@ -394,6 +397,7 @@
+ 	struct mutex lock;
+ 	struct aprv2_ibasic_rsp_result_t result;
+ 	uint32_t vote_result;
++	u32 pending_vote; /* APR token + 1, zero when idle */
+ 	wait_queue_head_t wait;
+ 	struct list_head port_list;
+ 	spinlock_t port_list_lock;
+@@ -1005,6 +1009,13 @@
+ 	return ret;
+ }
+ 
++/* Only these LPASS requests have been verified to recover after status 0x16. */
++static bool afe_lpass_clock_cmd(u32 opcode, u32 token)
++{
++	return opcode == AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST ||
++	       (opcode == AFE_SVC_CMD_SET_PARAM && token == AFE_CLK_TOKEN);
++}
++
+ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *data)
+ {
+ 	struct q6afe *afe = dev_get_drvdata(&adev->dev);
+@@ -1012,6 +1023,7 @@
+ 	const struct apr_hdr *hdr = &data->hdr;
+ 	struct q6afe_port *port;
+ 	uint32_t *vote_res;
++	u32 pending_vote;
+ 
+ 	if (!data->payload_size)
+ 		return 0;
+@@ -1019,7 +1031,8 @@
+ 	switch (hdr->opcode) {
+ 	case APR_BASIC_RSP_RESULT: {
+ 		res = data->payload;
+-		if (res->status) {
++		if (res->status && !(res->status == AFE_CLOCK_STARTUP_STATUS &&
++				     afe_lpass_clock_cmd(res->opcode, hdr->token))) {
+ 			dev_err(afe->dev, "cmd = 0x%x returned error = 0x%x\n",
+ 				res->opcode, res->status);
+ 		}
+@@ -1034,7 +1047,17 @@
+ 				wake_up(&port->wait);
+ 				kref_put(&port->refcount, q6afe_port_free);
+ 			} else if (hdr->token == AFE_CLK_TOKEN) {
+-				afe->result = *res;
++				afe->result.status = res->status;
++				smp_store_release(&afe->result.opcode, res->opcode);
++				wake_up(&afe->wait);
++			}
++			break;
++		case AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
++			/* Success delivers a separate response with the handle. */
++			pending_vote = READ_ONCE(afe->pending_vote);
++			if (res->status && pending_vote && hdr->token == pending_vote - 1) {
++				afe->result.status = res->status;
++				smp_store_release(&afe->result.opcode, res->opcode);
+ 				wake_up(&afe->wait);
+ 			}
+ 			break;
+@@ -1049,9 +1072,9 @@
+ 		break;
+ 	case AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
+ 		vote_res = data->payload;
+-		afe->result.opcode = hdr->opcode;
+ 		afe->result.status = 0;
+ 		afe->vote_result = *vote_res;
++		smp_store_release(&afe->result.opcode, hdr->opcode);
+ 		wake_up(&afe->wait);
+ 		break;
+ 	default:
+@@ -1078,10 +1101,13 @@
+ EXPORT_SYMBOL_GPL(q6afe_get_port_id);
+ 
+ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
+-			    struct q6afe_port *port, uint32_t rsp_opcode)
++			    struct q6afe_port *port, uint32_t rsp_opcode, u32 *vote_handle)
+ {
+ 	wait_queue_head_t *wait;
+ 	struct aprv2_ibasic_rsp_result_t *result;
++	bool vote = !!vote_handle;
++	bool clock_cmd = !port && afe_lpass_clock_cmd(pkt->hdr.opcode, pkt->hdr.token);
++	unsigned int retry;
+ 	int ret;
+ 
+ 	mutex_lock(&afe->lock);
+@@ -1093,29 +1119,49 @@
+ 		wait = &afe->wait;
+ 	}
+ 
+-	result->opcode = 0;
+-	result->status = 0;
++	if (vote)
++		WRITE_ONCE(afe->pending_vote, pkt->hdr.token + 1);
+ 
+-	ret = apr_send_pkt(afe->apr, pkt);
+-	if (ret < 0) {
+-		dev_err(afe->dev, "packet not transmitted (%d)\n", ret);
+-		ret = -EINVAL;
+-		goto err;
+-	}
++	for (retry = 0; ; retry++) {
++		result->opcode = 0;
++		result->status = 0;
++		ret = apr_send_pkt(afe->apr, pkt);
++		if (ret < 0) {
++			dev_err(afe->dev, "packet not transmitted (%d)\n", ret);
++			ret = -EINVAL;
++			break;
++		}
+ 
+-	ret = wait_event_timeout(*wait, (result->opcode == rsp_opcode),
+-				 msecs_to_jiffies(TIMEOUT_MS));
+-	if (!ret) {
+-		ret = -ETIMEDOUT;
+-	} else if (result->status > 0) {
+-		dev_err(afe->dev, "DSP returned error[%x]\n",
+-			result->status);
+-		ret = -EINVAL;
+-	} else {
+-		ret = 0;
++		ret = wait_event_timeout(*wait, smp_load_acquire(&result->opcode) == rsp_opcode ||
++					 (vote && smp_load_acquire(&result->opcode) == pkt->hdr.opcode),
++					 msecs_to_jiffies(TIMEOUT_MS));
++		if (!ret) {
++			ret = -ETIMEDOUT;
++			break;
++		}
++		if (!result->status) {
++			if (vote_handle)
++				*vote_handle = afe->vote_result;
++			if (retry)
++				dev_info_ratelimited(afe->dev, "LPASS cmd %#x token %u succeeded after %u retries (DSP %#x)\n",
++						     pkt->hdr.opcode, pkt->hdr.token, retry,
++						     AFE_CLOCK_STARTUP_STATUS);
++			ret = 0;
++			break;
++		}
++		if (!clock_cmd || result->status != AFE_CLOCK_STARTUP_STATUS ||
++		    retry == AFE_CLOCK_MAX_RETRIES) {
++			dev_err(afe->dev, "DSP rejected cmd %#x token %u: %#x\n",
++				pkt->hdr.opcode, pkt->hdr.token, result->status);
++			ret = -EINVAL;
++			break;
++		}
++		/* Retry a confirmed rejection, never a lost response. */
++		msleep(25U << retry);
+ 	}
+ 
+-err:
++	if (vote)
++		WRITE_ONCE(afe->pending_vote, 0);
+ 	mutex_unlock(&afe->lock);
+ 
+ 	return ret;
+@@ -1158,7 +1204,7 @@
+ 	pdata->param_id = param_id;
+ 	pdata->param_size = psize;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_SVC_CMD_SET_PARAM);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_SVC_CMD_SET_PARAM, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE set params failed %d\n", ret);
+ 
+@@ -1211,7 +1257,7 @@
+ 	pdata->param_id = param_id;
+ 	pdata->param_size = psize;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_SET_PARAM_V2);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_SET_PARAM_V2, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 		       port_id, ret);
+@@ -1358,7 +1404,7 @@
+ 	stop->port_id = port_id;
+ 	stop->reserved = 0;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_STOP);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_STOP, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE close failed %d\n", ret);
+ 
+@@ -1761,7 +1807,7 @@
+ 
+ 	start->port_id = port_id;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_START);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_START, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 			port_id, ret);
+@@ -1959,11 +2005,9 @@
+ 			sizeof(vote_cfg->client_name));
+ 
+ 	ret = afe_apr_send_pkt(afe, pkt, NULL,
+-			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
++			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST, client_handle);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE failed to vote (%d)\n", hw_block_id);
+-	else
+-		*client_handle = afe->vote_result;
+ 
+ 	return ret;
+ }

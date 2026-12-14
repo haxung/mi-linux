@@ -1,0 +1,14 @@
+--- a/drivers/media/platform/qcom/venus/hfi_msgs.c
++++ b/drivers/media/platform/qcom/venus/hfi_msgs.c
+@@ -347,6 +347,11 @@
+ 	if (ret)
+ 		goto done;
+ 
++	if (IS_IRIS1(core) &&
++	    sscanf(img_ver, "14:VIDEO.IR.%u.%u-%u", &core->venus_ver.major,
++		   &core->venus_ver.minor, &core->venus_ver.rev) == 3)
++		goto done;
++
+ 	ret = sscanf(img_ver, "14:VIDEO.VE.%u.%u-%u",
+ 		     &core->venus_ver.major, &core->venus_ver.minor, &core->venus_ver.rev);
+ 	if (ret)

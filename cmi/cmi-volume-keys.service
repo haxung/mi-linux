@@ -1,0 +1,15 @@
+[Unit]
+Description=cmi speaker volume keys
+Requires=cmi-speakers.service
+After=cmi-speakers.service
+Before=cmi-boot-tones.service
+
+[Service]
+StateDirectory=cmi-volume
+ExecStartPre=/usr/bin/python3 /usr/local/libexec/cmi-volume-keys.py --restore
+ExecStart=/usr/bin/python3 /usr/local/libexec/cmi-volume-keys.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,34 @@
+--- a/drivers/media/platform/qcom/venus/vdec.c
++++ b/drivers/media/platform/qcom/venus/vdec.c
+@@ -279,19 +279,19 @@
+ {
+ 	int ret;
+ 
+-	if (inst->subscriptions & V4L2_EVENT_SOURCE_CHANGE &&
+-	    inst->codec_state == VENUS_DEC_STATE_INIT &&
+-	    !inst->reconfig)
+-		return -EINVAL;
++	if (inst->subscriptions & V4L2_EVENT_SOURCE_CHANGE) {
++		if (inst->codec_state != VENUS_DEC_STATE_INIT || inst->reconfig)
++			return 0;
+ 
+-	if (inst->subscriptions & V4L2_EVENT_SOURCE_CHANGE)
+-		return 0;
+-
+-	/*
+-	 * The code snippet below is a workaround for backward compatibility
+-	 * with applications which doesn't support V4L2 events. It will be
+-	 * dropped in future once those applications are fixed.
+-	 */
++		/*
++		 * The first input may already be with IRIS1 while its sequence
++		 * change is still pending on the IRQ thread. A short stream can
++		 * reach EOF before a polling client sees a valid CAPTURE format.
++		 * Use the same bounded wait as the legacy path after STREAMON.
++		 */
++		if (!IS_IRIS1(inst->core) || !inst->streamon_out)
++			return -EINVAL;
++	}
+ 
+ 	if (inst->codec_state != VENUS_DEC_STATE_INIT)
+ 		goto done;

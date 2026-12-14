@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2020, The Linux Foundation. All rights reserved.
+// SM8250 clocks, power domains and OPPs follow the Linux sm8250.dtsi.
+&{/aliases} { serial1 = &cmi_uart6; };
+&{/soc/pinctrl@f100000} {
+	/* Keep the existing reserved ranges except the four verified SE6 pins. */
+	gpio-reserved-ranges = <0 12>, <13 3>, <22 22>, <46 20>, <67 12>, <82 30>, <115 4>, <121 12>, <134 1>, <136 1>, <138 43>;
+	cmi_uart_pins: uart6-active-state {
+		cts-rx-pins { pins = "gpio16", "gpio19"; function = "qup6"; drive-strength = <2>; bias-disable; };
+		rts-pins { pins = "gpio17"; function = "qup6"; drive-strength = <2>; bias-pull-down; };
+		tx-pins { pins = "gpio18"; function = "qup6"; drive-strength = <2>; bias-pull-up; };
+	};
+};
+&{/soc/qcom,qupv3_0_geni_se@9c0000} { status = "disabled"; };
+&{/soc/qcom,qup_uart@998000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/qcom,videocc@abf0000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc/qcom,vidc@aa00000} { /delete-property/ compatible; status = "disabled"; };
+&{/soc} {
+	geniqup@9c0000 {
+		compatible = "qcom,geni-se-qup";
+		reg = <0x9c0000 0x6000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		iommus = <&{/soc/apps-smmu@15000000} 0x5a3 0>;
+		clock-names = "m-ahb", "s-ahb";
+		clocks = <&{/soc/clock-controller@100000} 131>, <&{/soc/clock-controller@100000} 132>;
+		cmi_uart6: serial@998000 {
+			compatible = "qcom,geni-uart";
+			reg = <0x998000 0x4000>;
+			clock-names = "se";
+			clocks = <&{/soc/clock-controller@100000} 99>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&cmi_uart_pins>;
+			interrupts-extended = <&{/soc/interrupt-controller@17a00000} 0 607 4>;
+			power-domains = <&{/soc/rsc@18200000/power-controller} 0>;
+			operating-points-v2 = <&{/opp-table-cmi-qup}>;
+			bluetooth {
+				compatible = "qcom,qca6390-bt";
+				vddrfacmn-supply = <&{/qca6390-pmu/regulators/ldo0}>;
+				vddaon-supply = <&{/qca6390-pmu/regulators/ldo1}>;
+				vddbtcmx-supply = <&{/qca6390-pmu/regulators/ldo4}>;
+				vddrfa0p8-supply = <&{/qca6390-pmu/regulators/ldo5}>;
+				vddrfa1p2-supply = <&{/qca6390-pmu/regulators/ldo6}>;
+				vddrfa1p7-supply = <&{/qca6390-pmu/regulators/ldo7}>;
+			};
+		};
+	};
+	cmi_videocc: clock-controller@abf0000 {
+		compatible = "qcom,sm8250-videocc";
+		reg = <0xabf0000 0x10000>;
+		clocks = <&{/soc/clock-controller@100000} 196>,
+			 <&{/soc/rsc@18200000/clock-controller} 0>,
+			 <&{/soc/rsc@18200000/clock-controller} 1>;
+		clock-names = "iface", "bi_tcxo", "bi_tcxo_ao";
+		power-domains = <&{/soc/rsc@18200000/power-controller} 6>;
+		required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp3}>;
+		#clock-cells = <1>; #reset-cells = <1>; #power-domain-cells = <1>;
+	};
+	video-codec@aa00000 {
+		compatible = "qcom,sm8250-venus";
+		reg = <0xaa00000 0x100000>;
+		interrupts-extended = <&{/soc/interrupt-controller@17a00000} 0 174 4>;
+		power-domains = <&cmi_videocc 0>, <&cmi_videocc 2>, <&{/soc/rsc@18200000/power-controller} 8>, <&{/soc/rsc@18200000/power-controller} 6>;
+		power-domain-names = "venus", "vcodec0", "mx", "mmcx";
+		clocks = <&{/soc/clock-controller@100000} 197>, <&cmi_videocc 1>, <&cmi_videocc 10>;
+		clock-names = "iface", "core", "vcodec0_core";
+		iommus = <&{/soc/apps-smmu@15000000} 0x2100 0x400>;
+		memory-region = <&{/reserved-memory/pil_video_region@86e00000}>;
+		resets = <&{/soc/clock-controller@100000} 43>, <&cmi_videocc 2>;
+		reset-names = "bus", "core";
+		operating-points-v2 = <&cmi_video_opp>;
+	};
+};
+&{/} {
+	cmi_video_opp: opp-table-cmi-video {
+		compatible = "operating-points-v2";
+		opp-240000000 { opp-hz = /bits/ 64 <240000000>; required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp4}>, <&{/soc/rsc@18200000/power-controller/opp-table/opp3}>; };
+		opp-338000000 { opp-hz = /bits/ 64 <338000000>; required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp4}>, <&{/soc/rsc@18200000/power-controller/opp-table/opp4}>; };
+		opp-366000000 { opp-hz = /bits/ 64 <366000000>; required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp5}>, <&{/soc/rsc@18200000/power-controller/opp-table/opp5}>; };
+		opp-444000000 { opp-hz = /bits/ 64 <444000000>; required-opps = <&{/soc/rsc@18200000/power-controller/opp-table/opp5}>, <&{/soc/rsc@18200000/power-controller/opp-table/opp6}>; };
+	};
+};

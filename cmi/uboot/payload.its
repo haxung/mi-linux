@@ -1,0 +1,11 @@
+/dts-v1/;
+/ {
+    description = "cmi Fedora Server payload";
+    #address-cells = <1>;
+    images {
+        tux { description = "Tux by Larry Ewing, Garrett LeSage and IFo Hancroft"; data = /incbin/("tux.bmp"); type = "firmware"; arch = "arm64"; compression = "none"; hash-1 { algo = "sha256"; }; };
+        linux { description = "cmi 7.3.7 Image"; data = /incbin/("Image"); type = "kernel"; arch = "arm64"; os = "linux"; compression = "none"; hash-1 { algo = "sha256"; }; };
+        initrd { description = "Fedora root initramfs"; data = /incbin/("initrd.gz"); type = "ramdisk"; arch = "arm64"; os = "linux"; compression = "none"; hash-1 { algo = "sha256"; }; };
+    };
+    configurations { default = "conf"; conf { description = "original cmi payload"; kernel = "linux"; ramdisk = "initrd"; }; };
+};

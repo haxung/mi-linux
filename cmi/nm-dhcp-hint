@@ -1,0 +1,48 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Retain a per-profile .121 preference with NetworkManager 1.58's internal client."""
+from ipaddress import IPv4Address, IPv4Interface
+import os
+from pathlib import Path
+import sys
+import tempfile
+from uuid import UUID
+
+
+def remember(interface, action):
+    if interface != "wlan0" or action not in ("up", "dhcp4-change"):
+        return
+    profile = os.environ.get("CONNECTION_UUID", "")
+    if not profile or str(UUID(profile)) != profile:
+        return
+    enabled = Path("/etc/cmi-dhcp-hints") / profile
+    if not enabled.is_file():
+        return
+    addresses = os.environ.get("IP4_ADDRESS_0", "").split()
+    if not addresses:
+        return
+    lease = IPv4Interface(addresses[0])
+    wanted = IPv4Address((int(lease.ip) & ~255) | 121)
+    if wanted not in lease.network or wanted in (lease.network.network_address, lease.network.broadcast_address):
+        return
+    if str(wanted) in addresses[1:] or str(wanted) == os.environ.get("IP4_GATEWAY"):
+        return
+    # This cache is per connection. The internal DHCP client reads ADDRESS on
+    # activation, then saves the actual lease when it accepts the server's ACK.
+    cache = Path("/var/lib/NetworkManager") / f"internal-{profile}-{interface}.lease"
+    if not cache.is_file() or lease.ip == wanted:
+        return
+    header = "# This is private data. Do not parse.\n"
+    if cache.read_text() != f"{header}ADDRESS={lease.ip}\n":
+        return
+    with tempfile.NamedTemporaryFile(mode="w", dir=cache.parent, delete=False) as out:
+        try:
+            out.write(f"{header}ADDRESS={wanted}\n")
+            out.flush()
+            os.replace(out.name, cache)
+        finally:
+            Path(out.name).unlink(missing_ok=True)
+
+
+if __name__ == "__main__" and len(sys.argv) == 3:
+    remember(*sys.argv[1:])

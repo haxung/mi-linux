@@ -1,0 +1,15 @@
+drivers/base/regmap/regmap-sdw.ko
+drivers/pinctrl/qcom/pinctrl-lpass-lpi.ko
+drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.ko
+drivers/slimbus/slimbus.ko
+drivers/soundwire/soundwire-qcom.ko
+sound/soc/codecs/snd-soc-lpass-macro-common.ko
+sound/soc/codecs/snd-soc-lpass-rx-macro.ko
+sound/soc/codecs/snd-soc-lpass-tx-macro.ko
+sound/soc/codecs/snd-soc-lpass-va-macro.ko
+sound/soc/codecs/snd-soc-wcd-classh.ko
+sound/soc/codecs/snd-soc-wcd-common.ko
+sound/soc/codecs/snd-soc-wcd-mbhc.ko
+sound/soc/codecs/snd-soc-wcd938x-sdw.ko
+sound/soc/codecs/snd-soc-wcd938x.ko
+sound/soc/qcom/qdsp6/q6afe-clocks.ko

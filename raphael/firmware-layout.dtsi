@@ -1,0 +1,33 @@
+/* Match the firmware and SLPI userspace used by the Debian board configuration. */
+&{/soc@0/ipa@1e00000} {
+    firmware-name = "qcom/ipa_fws.mdt";
+};
+&{/soc@0/remoteproc@4080000} {
+    firmware-name = "qcom/sm8150/Xiaomi/raphael/modem.mdt";
+};
+&{/soc@0/remoteproc@8300000} {
+    firmware-name = "qcom/sm8150/Xiaomi/raphael/cdsp.mdt";
+};
+&{/soc@0/remoteproc@17300000} {
+    firmware-name = "qcom/sm8150/Xiaomi/raphael/adsp.mbn";
+};
+&{/soc@0/remoteproc@2400000} {
+    firmware-name = "qcom/sm8150/Xiaomi/raphael/slpi_rp.mdt";
+};
+&{/reserved-memory/fastrpc-shared-pool} {
+    alignment = <0 0x400000>;
+};
+&{/soc@0/remoteproc@2400000/glink-edge/fastrpc} {
+    qcom,vmids = <3 15 5 6>;
+    /delete-node/ compute-cb@1;
+    /delete-node/ compute-cb@2;
+    /delete-node/ compute-cb@3;
+    compute-cb@0 {
+        compatible = "qcom,fastrpc-compute-cb";
+        reg = <0>;
+    };
+};
+/* Preserve the SD controller power domain in the cold-boot-tested DTB. */
+&sdhc_2 {
+    power-domains = <&rpmhpd 0>;
+};

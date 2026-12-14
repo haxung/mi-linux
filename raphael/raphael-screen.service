@@ -1,0 +1,13 @@
+[Unit]
+Description=Raphael power key and 15-second console timeout
+After=systemd-logind.service
+Wants=systemd-logind.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/systemd-inhibit --what=handle-power-key --who=raphael-screen --why=Display-toggle /usr/bin/python3 /usr/local/sbin/raphael-screen.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

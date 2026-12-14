@@ -1,0 +1,31 @@
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1434,6 +1434,8 @@
+ {
+ 	struct device_node *np = ctrl->dev->of_node;
+ 	struct qcom_swrm_port_config *pcfg;
++	/* v1.5.1 boards can route fewer ports than the controller implements. */
++	bool port_subset = of_device_is_compatible(np, "qcom,soundwire-v1.5.1");
+ 	int i, ret, val;
+ 
+ 	ctrl->reg_read(ctrl, SWRM_COMP_PARAMS, &val);
+@@ -1443,7 +1445,8 @@
+ 
+ 	ret = of_property_read_u32(np, "qcom,din-ports", &val);
+ 	if (!ret) { /* only if present */
+-		if (val != ctrl->num_din_ports) {
++		if (val != ctrl->num_din_ports &&
++		    (!port_subset || (u32)val > ctrl->num_din_ports)) {
+ 			dev_err(ctrl->dev, "din-ports (%d) mismatch with controller (%d)",
+ 				val, ctrl->num_din_ports);
+ 		}
+@@ -1453,7 +1456,8 @@
+ 
+ 	ret = of_property_read_u32(np, "qcom,dout-ports", &val);
+ 	if (!ret) { /* only if present */
+-		if (val != ctrl->num_dout_ports) {
++		if (val != ctrl->num_dout_ports &&
++		    (!port_subset || (u32)val > ctrl->num_dout_ports)) {
+ 			dev_err(ctrl->dev, "dout-ports (%d) mismatch with controller (%d)",
+ 				val, ctrl->num_dout_ports);
+ 		}

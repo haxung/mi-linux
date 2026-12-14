@@ -1,0 +1,69 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Show the kernel Tux on cmi's active framebuffer before power-off."""
+import argparse
+import fcntl
+from pathlib import Path
+import struct
+import time
+
+
+def paint(fb, ppm):
+    var = bytearray(160)
+    fcntl.ioctl(fb, 0x4600, var)  # FBIOGET_VSCREENINFO
+    width, height, _, _, xoff, yoff, bpp = struct.unpack_from("=7I", var)
+    stride = int(Path("/sys/class/graphics/fb0/stride").read_text())
+    if bpp != 32 or stride < (xoff + width) * 4:
+        raise ValueError("unsupported framebuffer layout")
+    channels = [struct.unpack_from("=III", var, pos) for pos in (32, 44, 56)]
+    if any(length != 8 or reverse for _, length, reverse in channels):
+        raise ValueError("expected 8-bit RGB channels")
+    header, separator, rgb = ppm.partition(b"\n255\n")
+    if not separator or header.split() != [b"P6", b"432", b"528"] or len(rgb) != 432 * 528 * 3:
+        raise ValueError("expected the native-size 432x528 Tux")
+    if width < 432 or height < 528 or any(shift % 8 for shift, _, _ in channels):
+        raise ValueError("unsupported framebuffer size or pixel format")
+    pixels = bytearray(432 * 528 * 4)
+    for channel, (shift, _, _) in enumerate(channels):
+        pixels[shift // 8::4] = rgb[channel::3]
+    frame = bytearray(stride * height)
+    left = 4 * (xoff + (width - 432) // 2)
+    top = (height - 528) // 2
+    for y in range(528):
+        start = (top + y) * stride + left
+        frame[start:start + 432 * 4] = pixels[y * 432 * 4:(y + 1) * 432 * 4]
+    fb.seek(yoff * stride)
+    fb.write(frame)
+    fb.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview", action="store_true", help="restore the active text console afterwards")
+    args = parser.parse_args()
+    logo = Path("/usr/local/share/cmi/tux.ppm").read_bytes()
+    with open("/dev/tty0", "rb+", buffering=0) as console:
+        state = bytearray(6)
+        fcntl.ioctl(console, 0x5603, state)  # VT_GETSTATE
+        number = struct.unpack_from("=H", state)[0]
+    with open(f"/dev/tty{number}", "rb+", buffering=0) as tty, open("/dev/fb0", "rb+") as fb:
+        mode = bytearray(4)
+        fcntl.ioctl(tty, 0x4b3b, mode)  # KDGETMODE
+        previous = struct.unpack("=I", mode)[0]
+        if previous != 0:
+            raise RuntimeError("active VT is already in graphics mode")
+        fcntl.ioctl(tty, 0x541c, b"\x04")  # TIOCLINUX / TIOCL_UNBLANKSCREEN
+        fcntl.ioctl(fb, 0x4611, 0)  # FBIOBLANK / FB_BLANK_UNBLANK
+        fcntl.ioctl(tty, 0x4b3a, 1)  # KDSETMODE / KD_GRAPHICS
+        try:
+            paint(fb, logo)
+            time.sleep(3 if args.preview else 1.5)
+        except BaseException:
+            fcntl.ioctl(tty, 0x4b3a, previous)
+            raise
+        if args.preview:
+            fcntl.ioctl(tty, 0x4b3a, previous)
+
+
+if __name__ == "__main__":
+    main()

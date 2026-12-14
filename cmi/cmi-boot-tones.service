@@ -1,0 +1,16 @@
+[Unit]
+Description=cmi boot and shutdown sounds
+Requires=cmi-speakers.service
+After=cmi-speakers.service
+ConditionPathExists=/proc/device-tree/sound-cmi/model
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/aplay -D hw:CARD=cmispeakers,DEV=0 /usr/local/share/cmi/boot.wav
+ExecStop=/usr/bin/aplay -D hw:CARD=cmispeakers,DEV=0 /usr/local/share/cmi/shutdown.wav
+TimeoutStartSec=5
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

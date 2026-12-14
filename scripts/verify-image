@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Verify a single archive listed by basename in a SHA256SUMS manifest.
+set -eu
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "用法：scripts/verify-image /path/to/镜像.tar.zst [清单路径，默认 raphael/SHA256SUMS]" >&2
+    exit 2
+fi
+archive=$(realpath -- "$1")
+test -f "$archive"
+if [ "$#" -eq 2 ]; then
+    manifest=$2
+else
+    manifest="$(dirname "$(realpath -- "$0")")/../raphael/SHA256SUMS"
+fi
+name=$(basename -- "$archive")
+case "$name" in
+    *[!A-Za-z0-9._-]*|'') echo "无效的镜像文件名" >&2; exit 1 ;;
+esac
+entry=$(awk -v name="$name" 'NF == 2 && ($2 == name || $2 == "*" name) {print; count++} END {if (count != 1) exit 1}' "$manifest") || {
+    echo "校验清单中找不到唯一匹配项：$name" >&2
+    exit 1
+}
+cd "$(dirname "$archive")"
+printf '%s\n' "$entry" | sha256sum --check --strict -

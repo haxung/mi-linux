@@ -1,0 +1,15 @@
+[Unit]
+Description=Load cmi PCIe Wi-Fi drivers
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/modprobe phy_qcom_qmp_pcie
+ExecStart=/sbin/modprobe pwrseq_qcom_wcn
+ExecStart=/sbin/modprobe pci_pwrctrl_pwrseq
+ExecStart=/sbin/modprobe qrtr_mhi
+ExecStart=/sbin/modprobe ath11k_pci
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

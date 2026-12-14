@@ -1,0 +1,233 @@
+--- a/cmd/bootmenu.c
++++ b/cmd/bootmenu.c
+@@ -17,6 +17,13 @@
+ #include <linux/delay.h>
+ #include <linux/string.h>
+ 
++/* 1080x2340 panel, JetBrains Mono 16x32. USB diagnostics uses 24 rows. */
++#define MENU_COLS       67
++#define MENU_PANEL_ROWS 73
++#define MENU_RULE       "─────────────────────────────────────────"
++#define MENU_INNER      ((int)((sizeof(MENU_RULE) - 1) / (sizeof("─") - 1)))
++#define MENU_LEFT       (1 + (MENU_COLS - MENU_INNER - 2) / 2)
++
+ /* maximum bootmenu entries */
+ #define MAX_COUNT	99
+ 
+@@ -62,24 +69,31 @@
+ 	return env_get(name);
+ }
+ 
++static int menu_title_row(const struct bootmenu_data *menu)
++{
++	int rows = env_get_ulong("bootmenu_rows", 10, MENU_PANEL_ROWS);
++
++	return max(1, 1 + (rows - menu->count - 6) / 2);
++}
++
+ static void bootmenu_print_entry(void *data)
+ {
+ 	struct bootmenu_entry *entry = data;
+ 	int reverse = (entry->menu->active == entry->num);
+ 
+-	/*
+-	 * Move cursor to line where the entry will be drown (entry->num)
+-	 * First 3 lines contain bootmenu header + 1 empty line
+-	 */
+-	printf(ANSI_CURSOR_POSITION, entry->num + 4, 7);
++	printf(ANSI_CURSOR_POSITION, menu_title_row(entry->menu) + 3 + entry->num,
++	       MENU_LEFT);
++	puts("│");
+ 
+ 	if (reverse)
+ 		puts(ANSI_COLOR_REVERSE);
+ 
+-	printf("%s", entry->title);
++	printf(" %c %-*.*s ", reverse ? '>' : ' ', MENU_INNER - 4,
++	       MENU_INNER - 4, entry->title);
+ 
+ 	if (reverse)
+ 		puts(ANSI_COLOR_RESET);
++	puts("│");
+ }
+ 
+ static char *bootmenu_choice_entry(void *data)
+@@ -115,12 +129,9 @@
+ 			/* no menu key selected, regenerate menu */
+ 			return NULL;
+ 		case BKEY_SHORTCUT:
+-			/* invalid shortcut, regenerate menu */
+-			if (cch->shortcut_key >= menu->count - 1)
+-				return NULL;
+-			/* shortcut_key value for Exit is is -1 */
+-			menu->active = cch->shortcut_key < 0 ? menu->count - 1 :
+-							       cch->shortcut_key;
++			if (cch->shortcut_key < 0 || cch->shortcut_key >= menu->count)
++				continue;
++			menu->active = cch->shortcut_key;
+ 			fallthrough;
+ 		case BKEY_SELECT:
+ 			iter = menu->first;
+@@ -128,11 +139,8 @@
+ 				iter = iter->next;
+ 			return iter->key;
+ 		case BKEY_QUIT:
+-			/* Quit by choosing the last entry */
+-			iter = menu->first;
+-			while (iter->next)
+-				iter = iter->next;
+-			return iter->key;
++			/* The handset has no command-line keyboard. */
++			continue;
+ 		default:
+ 			break;
+ 		}
+@@ -167,21 +175,6 @@
+ 		iter = next;
+ 	}
+ 	free(menu);
+-}
+-
+-static char bootmenu_entry_shortcut_key(int index)
+-{
+-	switch (index) {
+-	/* 1-9 shortcut key (0 reserved) */
+-	case 0 ... 8:
+-		return '1' + index;
+-	/* a-z shortcut key  */
+-	case 9 ... 34:
+-		return 'a' + index - 9;
+-	/* We support shortcut for up to 34 options (0 reserved) */
+-	default:
+-		return -ENOENT;
+-	}
+ }
+ 
+ /**
+@@ -207,9 +200,6 @@
+ 	struct bootmenu_entry *iter = *current;
+ 
+ 	while ((option = bootmenu_getoption(i))) {
+-		char shortcut_key;
+-		int len;
+-
+ 		/* bootmenu_[num] format is "[title]=[commands]" */
+ 		sep = strchr(option, '=');
+ 		if (!sep) {
+@@ -221,21 +211,11 @@
+ 		if (!entry)
+ 			return -ENOMEM;
+ 
+-		/* Add shotcut key option: %c. %s\0 */
+-		len = sep - option + 4;
+-
+-		entry->title = malloc(len);
++		entry->title = strndup(option, sep - option);
+ 		if (!entry->title) {
+ 			free(entry);
+ 			return -ENOMEM;
+ 		}
+-
+-		shortcut_key = bootmenu_entry_shortcut_key(i);
+-		/* Use emtpy space if entry doesn't support shortcut key */
+-		snprintf(entry->title, len, "%c%c %s",
+-			 shortcut_key > 0 ? shortcut_key : ' ',
+-			 shortcut_key > 0 ? '.' : ' ',
+-			 option);
+ 
+ 		entry->command = strdup(sep + 1);
+ 		if (!entry->command) {
+@@ -416,16 +396,16 @@
+ #endif
+ 
+ 	/* Add Exit entry at the end */
+-	if (i <= MAX_COUNT - 1) {
++	if (env_get_yesno("bootmenu_console") == 1 && i <= MAX_COUNT - 1) {
+ 		entry = malloc(sizeof(struct bootmenu_entry));
+ 		if (!entry)
+ 			goto cleanup;
+ 
+ 		/* Add Quit entry if exiting bootmenu is disabled */
+ 		if (!IS_ENABLED(CONFIG_BOOTMENU_DISABLE_UBOOT_CONSOLE))
+-			entry->title = strdup("0. Exit");
++			entry->title = strdup("U-Boot console");
+ 		else
+-			entry->title = strdup("0. Quit");
++			entry->title = strdup("Quit");
+ 
+ 		if (!entry->title) {
+ 			free(entry);
+@@ -455,6 +435,9 @@
+ 		++i;
+ 	}
+ 
++	if (!i)
++		goto cleanup;
++
+ 	menu->count = i;
+ 
+ 	if ((menu->active >= menu->count)||(menu->active < 0)) { //ensure active menuitem is inside menu
+@@ -471,7 +454,10 @@
+ 
+ static void menu_display_statusline(struct menu *m)
+ {
++	static const char title[] = "Raphael Boot Menu";
++	static const char help[] = "VOL+ / VOL-  Move     POWER  Select";
+ 	struct bootmenu_entry *entry;
++	int row;
+ 	struct bootmenu_data *menu;
+ 
+ 	if (menu_default_choice(m, (void *)&entry) < 0)
+@@ -479,22 +465,16 @@
+ 
+ 	menu = entry->menu;
+ 
+-	printf(ANSI_CURSOR_POSITION, 1, 1);
+-	puts(ANSI_CLEAR_LINE);
+-	printf(ANSI_CURSOR_POSITION, 2, 3);
+-	puts("*** U-Boot Boot Menu ***");
+-	puts(ANSI_CLEAR_LINE_TO_END);
+-	printf(ANSI_CURSOR_POSITION, 3, 1);
+-	puts(ANSI_CLEAR_LINE);
+-
+-	/* First 3 lines are bootmenu header + 2 empty lines between entries */
+-	printf(ANSI_CURSOR_POSITION, menu->count + 5, 1);
+-	puts(ANSI_CLEAR_LINE);
+-	printf(ANSI_CURSOR_POSITION, menu->count + 6, 3);
+-	puts("Press UP/DOWN to move, ENTER to select, ESC to quit");
+-	puts(ANSI_CLEAR_LINE_TO_END);
+-	printf(ANSI_CURSOR_POSITION, menu->count + 7, 1);
+-	puts(ANSI_CLEAR_LINE);
++	row = menu_title_row(menu);
++	printf(ANSI_CURSOR_POSITION, row, 1 + (MENU_COLS - (int)strlen(title)) / 2);
++	puts(title);
++	printf(ANSI_CURSOR_POSITION, row + 2, MENU_LEFT);
++	puts("┌" MENU_RULE "┐");
++	printf(ANSI_CURSOR_POSITION, row + 3 + menu->count, MENU_LEFT);
++	puts("└" MENU_RULE "┘");
++	printf(ANSI_CURSOR_POSITION, row + 5 + menu->count,
++	       1 + (MENU_COLS - (int)strlen(help)) / 2);
++	puts(help);
+ }
+ 
+ static void handle_uefi_bootnext(void)
+@@ -530,7 +510,7 @@
+  */
+ static enum bootmenu_ret bootmenu_show(int uefi, int delay)
+ {
+-	int cmd_ret;
++	int cmd_ret = CMD_RET_SUCCESS;
+ 	int init = 0;
+ 	void *choice = NULL;
+ 	char *title = NULL;
+@@ -592,8 +572,8 @@
+ 		title = strdup(iter->title);
+ 		command = strdup(iter->command);
+ 
+-		/* last entry exits bootmenu */
+-		if (iter->num == iter->menu->count - 1) {
++		/* Only the diagnostic console entry exits the menu. */
++		if (iter->type == BOOTMENU_TYPE_NONE) {
+ 			ret = BOOTMENU_RET_QUIT;
+ 			goto cleanup;
+ 		}

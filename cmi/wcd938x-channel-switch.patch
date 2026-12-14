@@ -1,0 +1,27 @@
+--- a/sound/soc/codecs/wcd938x.c
++++ b/sound/soc/codecs/wcd938x.c
+@@ -1849,13 +1849,11 @@
+ 	struct wcd938x_sdw_priv *wcd;
+ 	struct soc_mixer_control *mixer = (struct soc_mixer_control *)kcontrol->private_value;
+ 	int dai_id = mixer->shift;
+-	int portidx, ch_idx = mixer->reg;
+-
++	int ch_idx = mixer->reg;
+ 
+ 	wcd = wcd938x->sdw_priv[dai_id];
+-	portidx = wcd->ch_info[ch_idx].port_num;
+ 
+-	ucontrol->value.integer.value[0] = wcd->port_enable[portidx];
++	ucontrol->value.integer.value[0] = wcd->port_enable[ch_idx];
+ 
+ 	return 0;
+ }
+@@ -1881,7 +1879,7 @@
+ 	else
+ 		enable = false;
+ 
+-	wcd->port_enable[portidx] = enable;
++	wcd->port_enable[ch_idx] = enable;
+ 
+ 	wcd938x_connect_port(wcd, portidx, ch_idx, enable);
+ 

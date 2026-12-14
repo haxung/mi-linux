@@ -1,0 +1,48 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# First-boot root must be a provisioned ext4 filesystem labelled cmi-linux.
+set -eu
+bb=/bin/busybox
+$bb mount -t devtmpfs devtmpfs /dev
+$bb mount -t proc proc /proc
+$bb mount -t sysfs sysfs /sys
+for m in phy-qcom-qmp-ufs ufs-qcom; do $bb modprobe "$m"; done
+count=0
+while [ ! -b /dev/sda34 ] && [ "$count" -lt 30 ]; do $bb sleep 1; count=$((count+1)); done
+fail() { echo "cmi: $*; reboot to fallback" >/dev/kmsg; while :; do $bb sleep 60; done; }
+$bb grep -qx PARTNAME=userdata /sys/class/block/sda34/uevent || fail "userdata mapping"
+info=$($bb blkid /dev/sda34)
+echo "$info" | $bb grep -q ' LABEL="cmi-linux"' || fail "unexpected label"
+echo "$info" | $bb grep -q ' TYPE="ext4"' || fail "unexpected filesystem"
+$bb mount -t ext4 -o ro /dev/sda34 /sysroot
+# Resolve links as switch_root will, including absolute links in parent directories.
+root_path() (
+    pending=${1#/}
+    resolved=
+    links=0
+    while [ -n "$pending" ]; do
+        part=${pending%%/*}
+        case $pending in */*) pending=${pending#*/} ;; *) pending= ;; esac
+        case $part in
+            ''|.) continue ;;
+            ..) resolved=${resolved%/*}; continue ;;
+        esac
+        entry=/sysroot$resolved/$part
+        if [ -L "$entry" ]; then
+            links=$((links+1))
+            [ "$links" -le 40 ] || exit 1
+            target=$($bb readlink "$entry") || exit 1
+            case $target in /*) resolved= ;; esac
+            pending=$target${pending:+/$pending}
+        else
+            [ -z "$pending" ] || [ -d "$entry" ] || exit 1
+            resolved=$resolved/$part
+        fi
+    done
+    printf '%s\n' "/sysroot$resolved"
+)
+marker=$(root_path /etc/cmi-community-root) && [ -f "$marker" ] || fail "root marker missing"
+init=$(root_path /sbin/init) && [ -f "$init" ] && [ -x "$init" ] || fail "init missing or not executable"
+$bb mount -o remount,rw /sysroot
+for d in dev proc sys; do $bb mount -o move "/$d" "/sysroot/$d"; done
+exec $bb switch_root /sysroot /sbin/init

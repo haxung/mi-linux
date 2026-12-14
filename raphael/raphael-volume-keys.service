@@ -1,0 +1,12 @@
+[Unit]
+Description=Raphael speaker volume keys
+After=alsa-restore.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/libexec/raphael-volume-keys
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Compare Turnip's nearest-neighbor scale with a CPU reference.
+set -eu
+if [ "$#" -ne 0 ]; then
+    echo 'usage: check-vulkan' >&2
+    exit 2
+fi
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.json
+test -r "$VK_DRIVER_FILES"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+export XDG_RUNTIME_DIR="$work"
+run() { timeout -k 3 30 ffmpeg -nostdin -v error -xerror "$@"; }
+
+run -f lavfi -i testsrc2=s=128x96:r=4 -frames:v 4 -pix_fmt yuv420p -f rawvideo "$work/input"
+set -- -f rawvideo -pix_fmt yuv420p -s 128x96 -i "$work/input"
+run "$@" -vf scale=256:192:flags=neighbor -f rawvideo "$work/software"
+run -init_hw_device vulkan=gpu:0 -filter_hw_device gpu "$@" \
+    -vf hwupload,scale_vulkan=w=256:h=192:scaler=nearest,hwdownload,format=yuv420p \
+    -f rawvideo "$work/hardware"
+test "$(wc -c < "$work/software")" -eq $((256*192*3/2*4))
+cmp "$work/software" "$work/hardware"
+echo 'Turnip nearest-neighbor scaling matched all four reference frames'

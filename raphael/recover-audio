@@ -1,0 +1,56 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Recover a missing Raphael sound card after the observed ADSP transport failure.
+set -eu
+
+card=/proc/asound/Raphael
+[ ! -d "$card" ] || exit 0
+tr '\000' '\n' < /sys/firmware/devicetree/base/compatible | grep -Fxq xiaomi,raphael || exit 0
+
+# Allow normal probe to finish and wait for both errors from this boot.
+i=0
+while [ "$i" -lt 30 ]; do
+    [ ! -d "$card" ] || exit 0
+    if journalctl -b -k -q -n 1 --no-pager -o cat \
+           -g '171c0000\.slim-ngd: qmi init fail, ret:-110' | grep -q . &&
+       journalctl -b -k -q -n 1 --no-pager -o cat \
+           -g '17300000\.remoteproc:glink-edge: intent request timed out' | grep -q .; then
+        break
+    fi
+    i=$((i + 1))
+    sleep 3
+done
+[ "$i" -lt 30 ] || { echo 'Raphael card absent without the known ADSP failure'; exit 1; }
+
+for dsp in /sys/class/remoteproc/remoteproc*; do
+    [ -r "$dsp/name" ] && [ "$(cat "$dsp/name")" = adsp ] || continue
+    [ "$(basename "$(readlink -f "$dsp/device")")" = 17300000.remoteproc ] || continue
+    [ "$(cat "$dsp/state")" = running ] || break
+    [ ! -d "$card" ] || exit 0
+    if ! mkdir /run/raphael-adsp-recovery-attempted 2>/dev/null; then
+        echo 'ADSP recovery already attempted this boot or /run unavailable' >&2
+        exit 1
+    fi
+    echo 'SLIMbus selection and ADSP GLINK timed out; restarting ADSP'
+    echo stop > "$dsp/state"
+    stopped=$(cat "$dsp/state")
+    # Balance the successful stop even if another client kept a boot reference.
+    echo start > "$dsp/state"
+    if [ "$stopped" != offline ]; then
+        echo "ADSP stayed $stopped after stop" >&2
+        exit 1
+    fi
+    i=0
+    while [ "$i" -lt 20 ]; do
+        if [ -d "$card/pcm1c" ] && [ -d "$card/pcm0p" ]; then
+            echo 'Raphael playback and capture registered after ADSP restart'
+            exit 0
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    echo 'ADSP restarted but Raphael PCM did not register' >&2
+    exit 1
+done
+echo 'Expected running Raphael ADSP was unavailable' >&2
+exit 1
