@@ -86,6 +86,18 @@ bt_audio wpctl status -n
 
 Fedora J2 按键关机：在系统启动后，按住电源键约 3 秒就松手。旧版的软件阈值为 5 秒。双麦版 Fedora 的两次意外重启后，最近一次 PMIC 关断原因寄存器记录了电源键长按；原先的 5–6 秒操作与硬件复位窗口过于接近。当前[按键程序](cmi-screen.c)将松键关机阈值提前到 2 秒并记录实际按压时长。Fedora 实机复测三次，松键后 systemd 均进入关机流程。最近一次 PMIC 记录为系统控制关断（PS_HOLD，POFF_REASON1 为 0x02），随后由外部供电信号上电（CBL，PON_REASON1 为 0x40）。这轮 USB 全程连接。随后拔线对照中，按下和松开电源键时均记录到 usb_present=0，按住 3.889 秒后 systemd 请求关机，现场确认关机正常。之后 PMIC 记录电源键上电（PON_REASON1 为 0x80），设备自动进入 Fedora。外部供电唤醒设置保持原值。本次正常关机时，关机画面服务仍报告失败，Tux 显示待单独排查。
 
+### J2 的 SPMI 与霍尔输入
+
+Linux 使用 `/soc/spmi@c440000`。同地址的原厂节点 `/soc/qcom,spmi@c440000` 在三份 Kona 基础树里均已禁用。原厂 overlay 24 仍会加入组合按键节点，其中音量上键引用旧 PM8150 GPIO6，霍尔开关引用旧 TLMM GPIO14。J2 使用独立的音量键节点，新霍尔输入向活动的 TLMM 申请 GPIO14，沿用低有效、15 ms 去抖和 `EV_SW/SW_LID`。原厂组合节点保持禁用。[音量键](volume-keys.dtso) · [霍尔输入](hall-j2.dtsi)
+
+原厂 `vdd_boost_vreg` 声明常开，与 `regulator-haptics-boost` 使用同一个 PM8150B GPIO5。合并树中，前者没有供电引用，后者的使用者在禁用的 PMIC 振动节点；GPIO12 的 `ext_5v_boost` 只供旧 USB PD 节点。J2 的 U-Boot 在 ABL 应用 overlay 24 后将这三个原厂节点标为禁用，保留引导固件交接时的引脚状态。后续移植真实振动或 OTG 用电设备时，应配套确认供电关系与使能时序，并为共享 GPIO 指定唯一的控制者。[U-Boot 交接配置](uboot/fedora.env)
+
+三份 Kona DTB 均已与原厂 overlay 24 离线合并，核对了音量上键和霍尔开关的 GPIO 控制器、引脚编号及保留范围。国行 J2 经 Fastboot 从 RAM 启动 Fedora 45、Linux 7.3.7 后，`/sys/class/input/input*/name` 同时列出 `cmi-volume-keys` 和 `cmi-hall`。从后者的 evdev 读到 `SW_LID=0`。旧组合按键和三个升压节点在实机树中均为 `disabled`，`/sys/kernel/debug/devices_deferred` 从 14 项减至 10 项。USB SSH 已恢复，Wi-Fi 网关应答 2/2，默认 boot 分区全量摘要与试启动前一致。磁铁靠近和移开时的开关变化、写为默认后的拔线冷启动均待验。
+
+随后将同一份 64,274,432 字节的镜像写入默认 boot，按镜像长度读回，SHA-256 与 RAM 试启动文件一致。普通重启后启动 ID 已变化，U-Boot 自动进入 Fedora 子目录根，`cmi-hall` 和 `cmi-volume-keys` 再次注册。旧组合按键和三个升压节点保持禁用，USB SSH 可登录，Wi-Fi 网关应答 2/2，systemd 失败单元为零。
+
+更新蓝牙模块后的三轮普通重启中，活动节点 `/soc/spmi@c440000` 均已绑定 `spmi_pmic_arb`。每轮在 USB 恢复 30 秒后读取 `/sys/kernel/debug/devices_deferred`，得到相同的十项：`0.gpio-regulator` 至 `5.gpio-regulator`、`soc:display_gpio_regulator_vci`、`soc:touch_vddio_vreg`、`soc:regulator-dbb1` 和 `soc:qcom,smp2p-npu`。
+
 ### Fedora J2 的 RTC 与 SoC 温度候选
 
 加入 RTC 支持前的双麦版中，原厂 RTC 节点位于禁用的旧 SPMI 控制器下。PM8150 的秒计数在走，直接解释成 Unix 时间会得到 1972 年。候选将 RTC 接到活动的 `pmic@0`，使用本机的计数器和可信 UTC 作为一对参考值。Linux 用原始计数的增量计算当前 UTC，保留 PMIC 内的原始时间基准。驱动在参考值缺失、计数倒退到参考值之前或换算溢出时拒绝探测。参考值只适用于生成它的设备；PMIC 计数器复位后需联网重新校准。[RTC 驱动补丁](rtc-pm8150-offset.patch)
@@ -154,6 +166,18 @@ Linux 7.3.7 先应用前述 Q6AFE 释放应答补丁，再应用[LPASS 时钟应
 
 固件仍对 PSCI 的 PC 模式请求返回 `-3`（拒绝）。5 秒内八核的 `cpuidle/state1/usage` 均有增长，此项只验证各核可以进入该空闲状态。整机深度休眠、此版拔线冷启动和有线耳机实体按键仍待独立验收。
 
+#### QCA6390 串口变速与命令应答
+
+J2 在固件下载前偶发 `Frame reassembly failed (-84)`。重绑空闲控制器并跟踪串口收包、波特率设置和版本查询时，有一轮在主机仍使用 115200 波特率时只收到一个字节 `0xff`，接收回调返回 `-84`。约 0.30 秒后主机切到 3000000 波特率，开始读取控制器版本。这个样本只记录到主机解码出的字节。
+
+[QCA6390 变速流控补丁](qca6390-baudrate-flow.patch)复用驱动已有的 RTS 控制，发送变速命令前暂缓控制器发送，主机完成切速或命令失败时恢复流控。J2 在 Fedora 45、7.3.7 上临时加载同批签名的 `hci_uart.ko`，连续三轮重绑共六次初始化，切速窗口未再收到提前的字节，六次均未报告帧错误。普通重启后核对已加载模块 build ID，固件初始化完成。经典蓝牙和低功耗蓝牙均通过启动扫描检查，耳机播放、通话和拔线冷启动另验。
+
+启用变速流控后，J2 每次初始化仍会报告 `unexpected event for opcode 0xfc48`。UART 跟踪显示，驱动直接发送的变速命令收到 Command Complete（状态 `0x01`，未知命令）时，HCI 层已经开始查询芯片版本。临时省略变速命令、只把主机切到 3000000 波特时，四次版本查询均超时。
+
+[变速命令应答补丁](qca6390-baudrate-complete.patch)让 J2 的 UART 驱动在恢复流控后等待本次 `0xfc48` 的完整应答。收到 `0x01` 后，驱动在新速率上读取并校验 SoC 版本，再开始固件下载。其他错误状态或应答超时会使本次初始化失败。临时换载签名模块后，两次实机跟踪均先收到变速应答，再开始版本查询。安装为默认模块后连续普通重启三次，每次 USB 恢复后等待 30 秒，核对模块 build ID 和本次启动日志。六次初始化均成功读取版本并完成固件设置，变速应答告警和 UART 帧错误均为零。经典蓝牙和低功耗蓝牙均能开始和结束扫描。
+
+已有系统可在同机模块包目录执行 `sha256sum -c SHA256SUMS`，校验 `hci_uart.ko`、对应源码包与补丁。用 `modinfo -n hci_uart` 确认实际安装路径，按[模块回退流程](README.md#已有-linux-的升级与模块回退)保留原模块并核对签名。
+
 #### J2 双麦录音的端口与通道修正
 
 在 Linux 7.3.7 上，J2 采集端口的字长表项为 `0xff`，表示沿用默认值。原驱动在这种情况下跳过了整组端口参数的初始化。实机追踪到 `qcom_swrm_port_params` 两次收到端口 0、字长 0，随后用端口号和字长各减一计算寄存器地址和值。[SoundWire 字长补丁](soundwire-stream-word-length.patch)填入实际端口号，无显式字长时使用所属 SoundWire 流的位宽。修正后两路分别为主端口 2、3，每路传输 1 位 PDM，ALSA 的录音格式仍为 48 kHz、双声道 S16_LE。
@@ -171,6 +195,31 @@ alsactl store cmispeakers
 恢复双麦路由后，48 kHz 双声道连续采集 20 秒，启用 ALSA 的致命错误检查后正常退出。另一次四秒测试中，两路均按顺序收到两轮 750 Hz、1250 Hz 测试音，削波计数均为零。
 
 当前设备树的五行 TX 配置与 Kona 默认表的九个字段逐项相符。公开下游驱动的默认中断掩码 `0x1fdfd` 排除了 `0x200`。Fedora 保留这一告警，以便继续对照监测信号与采集数据。板级电气原因仍待验证。[Kona 端口表](https://github.com/LineageOS/android_kernel_xiaomi_sm8250/blob/lineage-22.2/techpack/audio/asoc/kona-port-config.h)、[下游 SoundWire 控制器驱动](https://github.com/LineageOS/android_kernel_xiaomi_sm8250/blob/lineage-22.2/techpack/audio/soc/swr-mstr-ctrl.c)
+
+#### J2 耳机检测控件的状态恢复
+
+WCD938x 通过读取回调报告左右耳机阻抗与耳机类型。旧模块把三个控件标为可写，导致 `alsactl` 在恢复混音器状态时三次收到 `Operation not permitted`。Fedora 构建现将它们声明为只读且可随硬件状态变化，保留原有控件名、数值范围和左右通道选择。[WCD938x 耳机状态补丁](wcd938x-headphone-status.patch)
+
+同机模块包包含签名的 `snd-soc-wcd938x.ko`、对应的 `wcd938x.c`、外部模块 Makefile、补丁及 `SHA256SUMS`。在包目录运行 `sha256sum -c SHA256SUMS`，按[同版本模块回退流程](README.md#已有-linux-的升级与模块回退)核对签名与安装路径。普通重启后，在 Fedora 45、Linux 7.3.7 的 J2 上运行以下命令，三项均显示 `access=r--v----`。
+
+```sh
+for control in 'HPHL Impedance' 'HPHR Impedance' 'HPH Type'; do
+    amixer -c cmispeakers cget "name=$control"
+done
+```
+
+本轮开机和使用临时状态文件执行 `alsactl store`、`alsactl restore` 均通过三个控件的恢复检查。板载扬声器播放 750 Hz、1250 Hz 短音，双麦均按顺序收到两音，削波样本为零。实体耳机插拔后的数值变化待验。
+
+Fedora 的 `alsa-ucm` 提供了 SM8250 RB5 的配置。J2 使用独立的[声卡匹配文件](ucm2/conf.d/sm8250/cmi-speakers.conf)和 [HiFi 配置](ucm2/Qualcomm/cmi/HiFi.conf)，由板级文件生成器安装。已有根盘在仓库根目录以 root 执行以下命令。保留 `cmi-speakers.service` 设置的路由和现有音量。
+
+```sh
+for profile in Qualcomm/cmi/HiFi.conf conf.d/sm8250/cmi-speakers.conf; do
+    install -Dm644 "cmi/ucm2/$profile" "/usr/share/alsa/ucm2/$profile"
+    restorecon "/usr/share/alsa/ucm2/$profile"
+done
+```
+
+J2 实测通过 ALSA UCM API 激活 `HiFi`，同时启用 `Speaker` 与 `Mic`，在同一进程打开返回的播放 PCM 0 和采集 PCM 2。双麦均在 48 kHz 双声道采样中按顺序收到 750 Hz、1250 Hz 测试音。使用临时状态文件保存、恢复，两个命令均正常退出且标准错误为空。
 
 ## 容器网络、声音与媒体实现
 
@@ -226,13 +275,13 @@ Fedora 使用 [ADSP 与双功放设备树](speakers-j2.dtsi)。ADSP 固件名为
 
 ### 从源码重建时的补丁分组
 
-`scripts/build-kernel cmi-fedora` 在基础 board.patch 上按顺序应用下表的内核补丁，一并签名基础、音频与外设模块。`cmi/make-boot.py --fedora-j2` 将配套设备树编入三份 Kona DTB。新根盘由[板级文件生成器](make-fedora-overlay)安装[扬声器服务](cmi-speakers.service)与[播放路由](start-speakers)，从标准版本模块目录加载驱动。维护机音频试验使用的专用模块树见上文。针对同一源文件的两个补丁依表内顺序应用；需保留模块签名、依赖索引和 SELinux 标签，并检查服务究竟从哪个模块树加载。
+`scripts/build-kernel cmi-fedora` 在基础 board.patch 上按顺序应用下表的内核补丁，一并签名基础、音频与外设模块。`cmi/make-boot.py --fedora-j2` 将配套设备树编入三份 Kona DTB。新根盘由[板级文件生成器](make-fedora-overlay)安装[扬声器服务](cmi-speakers.service)与[播放路由](start-speakers)，从标准版本模块目录加载驱动。维护机音频试验使用的专用模块树见上文。针对同一源文件的补丁依表内顺序应用；需保留模块签名、依赖索引和 SELinux 标签，并检查服务究竟从哪个模块树加载。
 
 | 子系统 | 实现与配套输入 |
 |---|---|
 | 声卡和双麦 | [双功放与 DSP 设备树](speakers-j2.dtsi)、[双功放机器驱动](speakers-sm8250.patch)、[录音设备树](microphone-j2.dtsi)、[采集模块列表](microphone-modules)。Q6AFE 先应用[释放应答](q6afe-unvote-ack.patch)，再应用[资源与设钟应答](q6afe-vote-response.patch)。 |
-| SoundWire 与耳机检测 | 先应用[控制器端口数](soundwire-sm8250-port-count.patch)，再应用[流字长](soundwire-stream-word-length.patch)；另有 [WCD938x 通道状态](wcd938x-channel-switch.patch)和 [MBHC 毫伏换算](wcd-mbhc-default-millivolts.patch)。 |
-| 无线、蓝牙和视频 | [QRTR HELLO 顺序](qrtr-hello-before-announcement.patch)；HCI 先应用[串口关闭顺序](hci-serdev-close.patch)，再应用[初始化阶段的 ACK](qca6390-setup-wake-ack.patch)。[蓝牙与视频设备树](bluetooth-video.dtsi)、[Iris 编码尺寸](iris-gen1-encoder-size.patch)与媒体 RPM 的用户空间补丁配套。 |
+| SoundWire 与耳机检测 | 先应用[控制器端口数](soundwire-sm8250-port-count.patch)，再应用[流字长](soundwire-stream-word-length.patch)。WCD938x 使用[通道状态](wcd938x-channel-switch.patch)、[耳机状态只读权限](wcd938x-headphone-status.patch)和 [MBHC 毫伏换算](wcd-mbhc-default-millivolts.patch)。 |
+| 无线、蓝牙和视频 | [QRTR HELLO 顺序](qrtr-hello-before-announcement.patch)。HCI 依次应用[串口关闭顺序](hci-serdev-close.patch)、[初始化阶段的 ACK](qca6390-setup-wake-ack.patch)、[变速期间的流控](qca6390-baudrate-flow.patch)和[变速命令应答](qca6390-baudrate-complete.patch)。[蓝牙与视频设备树](bluetooth-video.dtsi)、[Iris 编码尺寸](iris-gen1-encoder-size.patch)与媒体 RPM 的用户空间补丁配套。 |
 | 电源、时间与图形 | [CPU 调频和空闲状态](cpu-power.dtsi)、[RTC 偏移](rtc-pm8150-offset.patch)、[传感器与热区](rtc-thermal-j2.dtsi)、[Adreno 650](adreno-j2.dtsi)。校准值来自本机；GPU ZAP 取自匹配原厂包。 |
 
 ## cmi Fedora 软件审查

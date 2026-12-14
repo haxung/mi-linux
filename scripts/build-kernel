@@ -39,8 +39,9 @@ else
     if [[ $device = cmi-fedora ]]; then
         for patch in speakers-sm8250 q6afe-unvote-ack q6afe-vote-response \
                      soundwire-sm8250-port-count soundwire-stream-word-length \
-                     wcd938x-channel-switch wcd-mbhc-default-millivolts \
+                     wcd938x-channel-switch wcd938x-headphone-status wcd-mbhc-default-millivolts \
                      qrtr-hello-before-announcement hci-serdev-close qca6390-setup-wake-ack \
+                     qca6390-baudrate-flow qca6390-baudrate-complete \
                      iris-gen1-encoder-size rtc-pm8150-offset; do
             patches+=("$src/$patch.patch")
         done

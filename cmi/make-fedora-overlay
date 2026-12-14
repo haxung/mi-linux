@@ -36,6 +36,9 @@ for unit in usb wireless screen speakers boot-tones shutdown-screen power-tones 
     install -Dm644 "$board/cmi-$unit.service" "$stage/etc/systemd/system/cmi-$unit.service"
 done
 install -Dm644 "$board/cmi-speakers-microphone.conf" "$stage/etc/systemd/system/cmi-speakers.service.d/50-microphone.conf"
+for profile in conf.d/sm8250/cmi-speakers.conf Qualcomm/cmi/HiFi.conf; do
+    install -Dm644 "$board/ucm2/$profile" "$stage/usr/share/alsa/ucm2/$profile"
+done
 install -Dm644 "$board/10-cmi-usb.conf" "$stage/etc/NetworkManager/conf.d/10-cmi-usb.conf"
 install -Dm644 "$board/../network/90-server-wifi.conf" "$stage/etc/NetworkManager/conf.d/90-server-wifi.conf"
 install -Dm644 "$board/80-cmi-bluetooth.rules" "$stage/etc/udev/rules.d/80-cmi-bluetooth.rules"

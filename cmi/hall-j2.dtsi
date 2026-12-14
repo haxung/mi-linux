@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* Keep the audio and Bluetooth ranges, releasing only GPIO14 for SW_LID. */
+&{/soc/pinctrl@f100000} {
+	gpio-reserved-ranges = <0 12>, <13 1>, <15 1>, <22 10>, <33 11>, <46 20>,
+			       <67 12>, <82 30>, <115 4>, <121 12>, <134 1>,
+			       <136 1>, <138 43>;
+};
+
+/* Overlay 24 adds the old combined key node and leaves its status untouched. */
+&{/soc} {
+	gpio_keys {
+		status = "disabled";
+	};
+};
+
+&{/} {
+	cmi-hall {
+		compatible = "gpio-keys";
+		label = "cmi-hall";
+
+		lid-switch {
+			label = "Hall sensor";
+			gpios = <&{/soc/pinctrl@f100000} 14 1>;
+			linux,input-type = <5>; /* EV_SW */
+			linux,code = <0>; /* SW_LID */
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+};

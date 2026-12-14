@@ -54,7 +54,7 @@ if args.volume_keys or args.cpu_power or args.fedora_j2:
             if args.cpu_power or args.fedora_j2:
                 fragments = (board / 'cpu-power.dtsi').read_bytes()
             if args.fedora_j2:
-                for name in ('speakers-j2', 'bluetooth-video', 'microphone-j2', 'rtc-thermal-j2', 'adreno-j2'):
+                for name in ('speakers-j2', 'bluetooth-video', 'microphone-j2', 'hall-j2', 'rtc-thermal-j2', 'adreno-j2'):
                     fragments += subprocess.check_output([
                         'cpp', '-P', '-nostdinc', '-undef', '-x', 'assembler-with-cpp',
                         '-I', args.fedora_j2 / 'include', board / (name + '.dtsi'),

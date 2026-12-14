@@ -56,7 +56,7 @@ cmi/make-initramfs.sh "$ALPINE_ROOT" "$MODULE_DIR" "$OUT/initramfs.gz" \
 
 ### 封装启动镜像
 
-`--fedora-j2` 为三份 Kona DTB 加入实体音量键、CPU、声卡与双麦、蓝牙与视频、RTC 与热区、Adreno 650 配置。工作站上的构建脚本用 mkimage 将同批 Image 和 initramfs 封入 FIT，手机上的 U-Boot 在启动时加载它们。第一个摘要用于确认 U-Boot 的输入，第二个用于试启动最终镜像。
+`--fedora-j2` 为三份 Kona DTB 加入实体音量键、霍尔开关、CPU、声卡与双麦、蓝牙与视频、RTC 与热区、Adreno 650 配置。工作站上的构建脚本用 mkimage 将同批 Image 和 initramfs 封入 FIT。请配套构建 U-Boot，它会在原厂 overlay 24 应用后处理旧 PMIC 升压节点，再加载 Linux。第一个摘要用于确认 U-Boot 的输入，第二个用于试启动最终镜像。[J2 的 SPMI 引用](fedora.md#j2-的-spmi-与霍尔输入)
 
 ```sh
 cmi/make-boot.py "$STOCK_BOOT" "$STOCK_DTBO" "$OUT/kernel/Image" \
@@ -83,7 +83,7 @@ BOOT_SHA256=$(sha256sum "$BOOT_IMAGE" | cut -d' ' -f1)
        -xpf "$OUT/fedora-root.tar" -C "$FEDORA_ROOT"
    ```
 
-2. 在工作站生成板级文件。脚本使用上一步的签名模块和 Tux 素材，交叉编译按键程序并生成提示音。编译器默认 `aarch64-linux-gnu-gcc`，可用 `CC` 指定可执行文件。将 `LAYOUT` 指向独立的新目录，在支持文件能力、ACL 与 SELinux 扩展属性的文件系统上以 root 复制 Fedora 和板级文件：
+2. 在工作站生成板级文件。脚本使用上一步的签名模块和 Tux 素材，交叉编译按键程序并生成提示音。目标 Fedora 需安装 `alsa-ucm`，生成器会补入 J2 板载扬声器与双麦的 HiFi 配置。编译器默认 `aarch64-linux-gnu-gcc`，可用 `CC` 指定可执行文件。将 `LAYOUT` 指向独立的新目录，在支持文件能力、ACL 与 SELinux 扩展属性的文件系统上以 root 复制 Fedora 和板级文件：
 
    ```sh
    cmi/make-fedora-overlay "$MODULE_DIR" "$OUT/uboot" "$MODEM_FW" "$VENDOR_FW" "$OUT/overlay"
@@ -103,6 +103,7 @@ BOOT_SHA256=$(sha256sum "$BOOT_IMAGE" | cut -d' ' -f1)
    : > "$FEDORA_ROOT/etc/fstab"
    systemctl --root="$FEDORA_ROOT" set-default multi-user.target
    systemctl --root="$FEDORA_ROOT" mask systemd-repart.service systemd-repart.socket \
+       multipathd.service multipathd.socket \
        initial-setup.service initial-setup-text.service systemd-firstboot.service kmsconvt@tty1.service
    systemctl --root="$FEDORA_ROOT" enable getty@tty1.service NetworkManager sshd bluetooth \
        cmi-usb cmi-wireless cmi-screen cmi-speakers cmi-volume-keys cmi-boot-tones \
@@ -167,22 +168,28 @@ modinfo -F sig_key "$MODULE"
 
 **当前安装状态。** 维护机继续使用精简后的原 Fedora 根目录，已安装的 RPM 清单与 slim-r1 一致。另建的 slim-r1 根盘已通过离线校验，尚未写入手机或从该根盘冷启动。
 
-**版本识别。** 默认 boot 长 64,270,336 字节，按此长度从实机读回的 SHA-256 为 `7672722ef56730ef2dcf2de8a08896e50cd1c0ae2573d853890d2e46823e2bfc`。最后几轮修正只更新了根盘模块。同名 7.3.7 有多个构建，核对时还要比对已加载模块的 GNU build ID。双麦最终版的 `soundwire_qcom` 为 `b9de2315d3d398a9a277e90f3faf85eda99bc54b`，`snd_soc_wcd938x` 为 `f9e2d0252a3e5d4bc2cb13256918a7324bc54718`。[补丁与录音验收](fedora.md#j2-双麦录音的端口与通道修正)
+**默认 boot。** 维护机使用带 J2 霍尔输入和 SPMI 引用修正的镜像。按镜像长度 64,274,432 字节从 boot 分区读回，SHA-256 为 `7743c35315cd8cc1a7dfbfc5613e1bf4fc88b10001757f55a78f6ede81275694`。[设备树与写后验证](fedora.md#j2-的-spmi-与霍尔输入)
+
+**根盘模块。** 蓝牙应答修复通过更新签名的 `hci_uart.ko` 生效。三轮普通重启均核对了加载模块的 GNU build ID，为 `866e848ef6969090804aa6f4e5effe7dd5d57391`。音频模块包中，`soundwire_qcom` 的 build ID 为 `b9de2315d3d398a9a277e90f3faf85eda99bc54b`，含耳机状态只读修正的 `snd_soc_wcd938x` 为 `621aeee1c36b0ab62fe2a676deb31bf2568fa41a`。[蓝牙模块校验](fedora.md#qca6390-串口变速与命令应答) · [耳机检测模块校验](fedora.md#j2-耳机检测控件的状态恢复)
 
 | 功能 | J2 实测范围 |
 |---|---|
 | 引导、屏幕与实体键 | 默认普通重启进入 Fedora tty1，SELinux Enforcing。Fedora 菜单版已实测居中 Hold / Release VOL− 提示、松键进菜单、音量键上下、电源键确认。菜单移动后两路功放增益保持原值。系统内音量键可同时调节双功放，电源键短按亮熄屏，闲置约 15 秒熄屏。 |
 | 网络与容器 | USB NCM SSH、QCA6390 Wi-Fi 自动重连、无线网关连通。关闭 Wi-Fi 省电后，重连仍能取得 DHCP 租约。Podman Netavark 中的 v2rayA 2.5.17 实测 TUN 自动路由、HTTP 代理和 UDP DNS 重定向。 |
 | 板载声音 | 双扬声器分端出声。较早的 Fedora 默认版在一次拔线关机、手动开机、接线过程中实听到四种提示音。最终双麦路由以 48 kHz 双声道连续录音 20 秒。另一次双音测试中，两路均拾音且无削波。 |
-| 蓝牙 | AirPods Pro 配对、AAC 左右声道实听通过；HFP/mSBC 麦克风以 16 kHz 单声道采集 24 秒，有有效信号。首次切换通话模式曾遇传输错误。更新 HCI 模块后复测了上电和扫描，耳机全链路的结果来自此前的 Fedora 版本。 |
+| 蓝牙 | AirPods Pro 配对、AAC 左右声道实听通过；HFP/mSBC 麦克风以 16 kHz 单声道采集 24 秒，有有效信号。首次切换通话模式曾遇传输错误。当前 HCI 模块通过三轮普通重启，六次初始化全部完成，变速应答告警和 UART 帧错误均为零。经典和低功耗蓝牙扫描通过，耳机播放与通话采集记录来自较早版本。 |
 | 图形与视频 | Mesa 报告 FD650，EGL/GLES 绘制三角形并读回正确像素，GPU 运行时休眠后可再绘制。Fedora 原生 RPM `cmi-ffmpeg-8.1.3-4.fc45.aarch64` 提供 `ffmpeg` 命令；Iris 硬编 H.264、HEVC 并封装 AAC 音轨，320×240 样本的软硬解逐帧摘要相同。 |
 | 时钟、温度与省电 | 维护机在[按本机计数器校准 RTC](fedora.md#fedora-j2-的-rtc-与-soc-温度候选)后，可在网络校时前从 PM8150 RTC 取得系统时间。实测 25 个 SoC 热区和 1 个电池热区。三个 CPU 调频域运行 schedutil，八核均有空闲状态计数增长。充电策略配置为 80% 暂停、50% 恢复，本次保留版尚未实测完整阈值循环。 |
 
 ### 已知问题与验收边界
 
+**优先验收当前默认版的拔线冷启动。** 拔掉 USB，按住电源键约 3 秒后松手，现场确认关机画面和关机状态。用电源键开机，确认自动进入 Fedora，再接回 USB 核对新的启动 ID、蓝牙模块 build ID、Wi-Fi 网关和蓝牙上电状态。已有拔线冷启动记录来自较早的双麦版。
+
+- **延迟探测的 10 项设备。** 三轮重启中活动 SPMI 控制器均已绑定，剩余项目包括六个 GPIO 稳压器、显示和触摸供电、`regulator-dbb1` 与 `smp2p-npu`。下一步逐个核对依赖与使用方，确定哪些外设受影响。[设备树与节点清单](fedora.md#j2-的-spmi-与霍尔输入)
 - **SoundWire 首次录音告警仍可复现。** 单独启用 ADC1 或 ADC4，TX 控制器均报告 `SWR read enable valid mismatch`（`0x200`）。端口号、字长和通道映射已修正；连续采集通过，告警的硬件原因仍未确定。[逐端口验证](fedora.md#j2-双麦录音的端口与通道修正)
 - **PSCI 模式切换仍被固件拒绝。** 启动时请求平台协调（PC）模式返回 `-3 / DENIED`。八核可进入已登记的空闲状态，整机仅列出 `s2idle`。集群是否进入更深状态、拔线待机功耗和固件拒绝原因均未证实。
 - **关机画面与插线唤醒。** 关机 Tux 曾出现显示服务失败，最终组合仍缺少关机实屏确认。USB 全程接入时曾在系统正常关断后被外部供电信号 CBL 再次唤醒。拔线、按住电源键约 3 秒后松手关机已有实测，外部供电唤醒保持原设置。
-- **尚待复验。** 当前 Adreno boot 与最终根盘模块已通过普通重启；拔线冷启动记录来自较早的 Fedora 默认版。Vulkan、有线耳机实体按键、受控高温降频及整机深度休眠待验。早期 Fedora 候选在编译与归档期间曾出现 RCU 停滞或意外重启，当前组合缺少同负载的长期对照。
+- **实体外设。** 用磁铁靠近、移开验证霍尔开关的 `SW_LID` 上报；用蓝牙耳机复测 AAC 播放与 HFP/mSBC 麦克风；用有线耳机检查插拔后的阻抗、类型与实体按键。
+- **长期与专项验证。** 当前组合还缺少编译与归档并发长测。早期候选在该负载下曾出现 RCU 停滞或意外重启。Vulkan、受控高温降频、整机深度休眠及 80% 停充、50% 恢复的完整循环也待实测。
 
 构建依据与历次验证分别见 [Fedora 迁移](fedora.md#fedora-server-迁移验收)、[RTC 与热区](fedora.md#fedora-j2-的-rtc-与-soc-温度候选)、[GPU 与原厂 ZAP 固件](fedora.md#fedora-j2-的-adreno-650-与启动告警试验)、[音频、QRTR 与蓝牙修正](fedora.md#fedora-j2-的-soundwireqrtr-与蓝牙启动告警)。
