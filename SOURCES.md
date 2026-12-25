@@ -6,7 +6,7 @@
 
 | 组件 | 版本、来源与用途 |
 |---|---|
-| Linux 内核 | 使用 Linux stable 标签 `v7.3.7`。每台机型准备一份独立的干净源树，可以复制已校验的本地缓存。构建脚本在源树中应用对应板级补丁，并用 LLVM 编译。复现时记录源归档摘要或 Git 提交号。[Linux stable v7.3.7](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tag/?h=v7.3.7) · [构建脚本](scripts/build-kernel) |
+| Linux 内核 | 使用 Linux stable 标签 `v7.3.7`。每台机型准备一份独立的干净源树，可以复制已校验的本地缓存。构建脚本在源树中应用对应板级补丁，并用 LLVM 编译。复现时记录源归档摘要或 Git 提交号。[Linux stable v7.3.7](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tag/?h=v7.3.7) · [构建脚本](scripts/build-kernel) · [按版本下载与构建](scripts/download-build-kernel) |
 | U-Boot | 两套构建脚本均使用 GavinLiuOnline 的板级源码归档，固定提交为 `b5e36b80ecf58b00f4f4245cf411d73ed36832d5`，构建前校验归档的 SHA-256。两机共用实体键菜单，分别生成 cmi 的 Android boot v2 和 raphael 的 Android boot v0。[固定版本源码包](https://codeload.github.com/GavinLiuOnline/xiaomi_raphael_uboot/tar.gz/b5e36b80ecf58b00f4f4245cf411d73ed36832d5) · [菜单补丁](raphael/uboot-menu.patch) · [按键实现](raphael/uboot-menu-key.c) |
 | JetBrains Mono | 菜单点阵来自 JetBrains Mono v2.304 Regular。cmi 构建时从 TTF 生成 24×48 点阵。raphael 从同一份 TTF 在本地生成 16×32 ASCII 点阵。[字体上游](https://github.com/JetBrains/JetBrainsMono/tree/v2.304) · [SIL OFL 1.1 许可](raphael/font/OFL.txt) |
 

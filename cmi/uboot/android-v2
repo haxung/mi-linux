@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import struct
 
 PAGE = 4096
@@ -46,7 +47,11 @@ def main():
     parser.add_argument("boot", type=Path)
     parser.add_argument("sha256")
     modes = parser.add_subparsers(dest="mode", required=True)
-    modes.add_parser("split").add_argument("directory", type=Path)
+    split = modes.add_parser("split")
+    split.add_argument("directory", type=Path)
+    split.add_argument("--compatible-with", type=Path)
+    split.add_argument("--compatible-sha256")
+    split.add_argument("--print-release", action="store_true")
     wrap = modes.add_parser("wrap")
     wrap.add_argument("uboot", type=Path)
     wrap.add_argument("fit", type=Path)
@@ -54,6 +59,20 @@ def main():
     args = parser.parse_args()
     header, parts = read_image(args.boot, args.sha256)
     if args.mode == "split":
+        if bool(args.compatible_with) != bool(args.compatible_sha256):
+            parser.error("--compatible-with and --compatible-sha256 must be supplied together")
+        if args.compatible_with:
+            primary_header, primary_parts = read_image(args.compatible_with, args.compatible_sha256)
+            # ABL supplies the same DTB and boot arguments to either FIT entry.
+            if (parts[4] != primary_parts[4]
+                    or header[64:576] != primary_header[64:576]
+                    or header[608:1632] != primary_header[608:1632]):
+                parser.error("both cmi entries must share the ABL DTB table and boot arguments")
+        if args.print_release:
+            releases = set(re.findall(rb"(?:^|\x00)Linux version ([A-Za-z0-9][A-Za-z0-9._+-]*) \(", parts[0]))
+            if len(releases) != 1:
+                parser.error("could not identify a unique Linux release in the raw Image")
+            print(releases.pop().decode("ascii"))
         for name, part in zip(("Image", "initrd.gz"), parts[:2]):
             with (args.directory / name).open("xb") as out:
                 out.write(part)

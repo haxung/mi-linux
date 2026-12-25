@@ -1,0 +1,36 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+if [[ $# != 4 ]]; then
+    echo "Usage: $0 {cmi|cmi-fedora|raphael|both} VERSION SOURCE-SHA256 NEW-OUTPUT-DIRECTORY" >&2
+    exit 2
+fi
+device=$1
+version=$2
+digest=$3
+out=$(realpath -m -- "$4")
+repo=$(cd "$(dirname "$0")/.." && pwd)
+if [[ ! $version =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ||
+      ! $digest =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Expected a major.minor.patch kernel version and its archive SHA-256" >&2
+    exit 2
+fi
+case "$device" in
+    both) devices=(cmi-fedora raphael) ;;
+    cmi|cmi-fedora|raphael) devices=("$device") ;;
+    *) echo "Unknown target: $device" >&2; exit 2 ;;
+esac
+mkdir -- "$out"
+archive="linux-${version%.0}.tar.xz"
+url="https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x/$archive"
+curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 \
+    --output "$out/$archive.part" "$url"
+(cd "$out" && printf '%s  %s\n' "$digest" "$archive.part" | sha256sum -c -)
+mv -- "$out/$archive.part" "$out/$archive"
+printf '%s  %s\n' "$digest" "$archive" > "$out/SHA256SUMS"
+for target in "${devices[@]}"; do
+    tree="$out/$target-src"
+    mkdir -- "$tree"
+    tar -xJf "$out/$archive" --strip-components=1 -C "$tree"
+    "$repo/scripts/build-kernel" "$target" "$tree" "$out/$target" "$version"
+done

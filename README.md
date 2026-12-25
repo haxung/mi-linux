@@ -5,9 +5,9 @@
 
 本项目将小米 10 Pro 和 Redmi K20 Pro 用作可通过 SSH 管理的 Linux 服务器。仓库提供板级补丁、镜像制作工具、恢复步骤和实机验证记录。
 
-**小米 10 Pro 国行 J2（cmi）** 默认运行 Fedora Server 45 aarch64 和 Linux 7.3.7。U-Boot 从 FIT 加载内核和 initramfs，再从 userdata 的 ext4 子目录进入 Fedora。维护机已验证普通重启、USB SSH 和 Wi-Fi。另行重建的同机恢复包 slim-r1 已通过离线校验，尚待从该根盘实机启动。[cmi 实机功能与已知问题](cmi/README.md#当前保留版)
+**小米 10 Pro 国行 J2（cmi）** 默认运行 Fedora Server 45 aarch64 和 Linux 7.4.0。U-Boot 加载对应 FIT，并从 userdata 的 ext4 子目录进入 Fedora。已验证普通重启、拔线冷启动、USB SSH 和 Wi-Fi。菜单保留 Fedora Server 7.3.7。另行重建的同机恢复包 slim-r1 已通过离线校验，尚待从该根盘实机启动。[cmi 实机功能与已知问题](cmi/README.md#当前保留版)
 
-**Redmi K20 Pro（raphael）** 维护机运行 Debian 13.8 和 Linux `7.3.7-raphael-r1`，已通过拔线冷启动、Vulkan 和 1080p30 视频验收。R2 候选已完成工作站校验，待实机 RAM 试启动。[R2 候选包校验](raphael/README.md#校验候选内核包) · [raphael 待办与验收](raphael/README.md#待办与验收)
+**Redmi K20 Pro（raphael）** 维护机默认运行 Debian 13.8 和 Linux `7.4.0-raphael-r2`。7.4.0 的 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试，写入默认入口后已验证普通重启。菜单保留 Debian `7.3.7-raphael-r1`。板载声卡仍可能在启动时缺失。[raphael 待办与验收](raphael/README.md#待办与验收)
 
 ## 选择安装或升级路径
 
@@ -69,3 +69,20 @@
 这是社区维护的实验性移植。写错机型或分区、写入时断电，都可能导致数据丢失、设备无法启动，甚至需要专业维修。充电、散热、无线和关机行为也可能随硬件及固件而异。请自行评估风险。项目按现状提供，在适用法律允许的范围内不作担保。厂商和上游项目均未为本移植提供官方支持。
 
 项目原创中文文档和标注 MIT 的文件采用 MIT 许可证。复制或分发这些材料或其中的实质性部分时，请保留版权与许可声明。内核驱动、设备树和第三方补丁的署名与许可见各组件说明。[MIT 许可证](LICENSE) · [组件来源与许可](SOURCES.md) · [cmi 设备树参考来源与署名](SOURCES.md#cmi-设备树差分的来源)
+
+## 升级板级内核
+
+在 Linux 工作站准备对应机型手册列出的 LLVM 构建依赖，以及 curl、tar 和 xz。使用可信渠道取得 Linux 源码归档的 SHA-256，调用[下载与构建脚本](scripts/download-build-kernel)：
+
+```sh
+scripts/download-build-kernel both "$VERSION" "$SOURCE_SHA256" "$BUILD_OUT"
+```
+
+`VERSION` 填三段版本号，例如 `7.3.7` 或 `7.4.0`。目标可用 `both`、`cmi-fedora`、`raphael` 或基础版 `cmi`。脚本保留校验后的归档、补丁后源码和构建产物，`JOBS` 控制并发。已有源树可用 `scripts/build-kernel`。手册以 7.3.7 为构建基线，维护机的 7.4.0 使用单独移植的板级补丁。
+
+按机型手册制作双入口，默认启动候选，菜单保留已验收版。RAM 试启动时保留三版文件及旧 boot 备份，并测试默认和回退两个入口。切换默认 boot 后，分别验收重启与拔线冷启动。核对现役入口和恢复备份的引用后，可清理最早一版独占的模块及启动文件。
+
+构建输出放在仓库外或 `out/`。验收后可清理能重新生成的构建目录，并保留部署与回退所需的镜像、模块、摘要和备份。
+
+- [cmi 升级与回退](cmi/README.md#已有-linux-的升级与模块回退)
+- [raphael 双入口构建](raphael/README.md#构建并保留两个内核入口)

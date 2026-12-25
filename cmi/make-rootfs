@@ -12,7 +12,7 @@ if [[ ${1:-} = --fedora-subdir ]]; then
     output=$5
     release=${6:-7.3.7}
     [[ $uuid =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $id =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$ ]]
-    [[ $release =~ ^7\.3\.[0-9]+$ && $root != / && ! -e $output && ! -L $output ]]
+    [[ $release =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $root != / && ! -e $output && ! -L $output ]]
     # Only package the intended staged root, never adjacent userdata directories.
     shopt -s dotglob nullglob
     top=("$root"/*)
@@ -34,7 +34,7 @@ else
     install=$(realpath "${2:?kernel install directory containing lib/modules}")
     output=$3
     release=${4:-7.3.7}
-    [[ $# -le 4 && $release =~ ^7\.3\.[0-9]+$ ]]
+    [[ $# -le 4 && $release =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
     [[ $EUID = 0 && $root != / && ! -e $output && ! -L $output ]]
     [[ -d $root/etc && -d $root/usr && -d $install/lib/modules/$release/kernel ]]
     # Never follow an absolute symlink in a staged root into the build host.

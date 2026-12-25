@@ -7,8 +7,7 @@ out=$(realpath -m "${3:?new output directory}")
 src=$(cd "$(dirname "$0")/.." && pwd)/${device%-fedora}
 [[ $device = cmi || $device = cmi-fedora || $device = raphael ]]
 version=${4:-7.3.7}
-[[ $# -le 4 && $version =~ ^7\.3\.[0-9]+$ ]] || { echo "expected a 7.3.y source version" >&2; exit 2; }
-[[ $device = cmi || $version = 7.3.7 ]]  # Fedora board patches are based on 7.3.7.
+[[ $# -le 4 && $version =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "expected a stable kernel version such as 7.3.7" >&2; exit 2; }
 [[ $(make -s -C "$tree" kernelversion) = "$version" ]] || { echo "source kernelversion must be $version" >&2; exit 1; }
 mkdir "$out"
 export ARCH=arm64 LLVM=1 LOCALVERSION= KBUILD_BUILD_HOST=community KBUILD_BUILD_USER=builder
@@ -29,7 +28,7 @@ if [[ $device = raphael ]]; then
     )
     cat "$src/firmware-layout.dtsi" "$src/venus-encoder-iova.dtsi" >> "$tree/arch/arm64/boot/dts/qcom/sm8150-xiaomi-raphael.dts"
     makek olddefconfig
-    [[ $(make -s -C "$tree" O="$out/build" kernelrelease) = 7.3.7-raphael-r2 ]]
+    [[ $(make -s -C "$tree" O="$out/build" kernelrelease) = "${version}-raphael-r2" ]]
     makek vmlinuz.efi modules qcom/sm8150-xiaomi-raphael.dtb
     makek INSTALL_MOD_PATH="$out/install" INSTALL_MOD_STRIP=1 modules_install
     cp "$out/build/arch/arm64/boot/vmlinuz.efi" "$out/linux.efi"

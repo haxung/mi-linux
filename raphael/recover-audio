@@ -1,13 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Recover a missing Raphael sound card after the observed ADSP transport failure.
 set -eu
 
 card=/proc/asound/Raphael
 [ ! -d "$card" ] || exit 0
 tr '\000' '\n' < /sys/firmware/devicetree/base/compatible | grep -Fxq xiaomi,raphael || exit 0
 
-# Allow normal probe to finish and wait for both errors from this boot.
 i=0
 while [ "$i" -lt 30 ]; do
     [ ! -d "$card" ] || exit 0
@@ -34,7 +32,7 @@ for dsp in /sys/class/remoteproc/remoteproc*; do
     echo 'SLIMbus selection and ADSP GLINK timed out; restarting ADSP'
     echo stop > "$dsp/state"
     stopped=$(cat "$dsp/state")
-    # Balance the successful stop even if another client kept a boot reference.
+    # Restore our boot reference even if another client kept ADSP running.
     echo start > "$dsp/state"
     if [ "$stopped" != offline ]; then
         echo "ADSP stayed $stopped after stop" >&2

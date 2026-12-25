@@ -1,6 +1,5 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Usage: make-initramfs.sh ARM64-ALPINE-ROOT MODULE-DIR OUTPUT.gz [--fedora-subdir UUID ROOT-ID]
 set -eu
 case $# in
     3) fedora=no ;;
@@ -17,7 +16,7 @@ mods=$(realpath "$2")
 out=$(realpath -m "$3")
 test ! -e "$out"
 release=$(basename "$mods")
-printf '%s\n' "$release" | grep -Eq '^7\.3\.[0-9]+$'
+printf '%s\n' "$release" | grep -Eq '^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"/bin "$stage/lib/modules/$release" "$stage"/dev "$stage"/proc "$stage"/sys "$stage"/sysroot

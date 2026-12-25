@@ -1,0 +1,15 @@
+[Unit]
+Description=Stop Raphael ADSP before the modem
+ConditionKernelVersion=7.4.0-raphael-r2
+After=rmtfs.service
+Before=raphael-feedback.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/true
+RemainAfterExit=yes
+ExecStop=/usr/local/libexec/raphael74-stop-adsp
+TimeoutStopSec=45s
+
+[Install]
+WantedBy=multi-user.target

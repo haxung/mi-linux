@@ -1,6 +1,6 @@
 # 小米 10 Pro（cmi J2）上的 Fedora Server
 
-国行 J2 维护机当前从 Android boot v2 启动 U-Boot 和 Linux 7.3.7，进入 Fedora Server 45 文本控制台，可通过 USB SSH 和 Wi-Fi 管理。[实机功能与已知问题](#当前保留版)
+国行 J2 维护机当前从 Android boot v2 启动 U-Boot 和 Linux 7.4.0，进入 Fedora Server 45 文本控制台，可通过 USB SSH 和 Wi-Fi 管理。[实机功能与已知问题](#当前保留版)
 
 - 已取得**同机恢复包**：从[校验恢复包与设置管理员](use-image.md)开始。
 - 只有源码、准备首装：先备份 boot 和 userdata，备好[工作站工具和原厂恢复包](../docs/preparation-and-recovery.md)，再按下文准备镜像。公开仓库尚无通用 Fedora 刷机包，完整源码首刷待验。
@@ -134,6 +134,34 @@ cmi/check-rootfs "$OUT/userdata.ext4" --fedora-subdir "$ROOT_UUID" "$ROOT_ID"
 
 在工作系统中记录 `findmnt -no SOURCE,FSROOT /`、`uname -r` 和实际加载的模块；机外保留能启动同一 Fedora 根的 boot 和配套文件。系统内运行 dnf upgrade 更新用户空间；切换板级内核另行打包并验收。试用相同 kernelrelease 的候选前，备份标准版本模块目录。维护机若另有扬声器专用模块树，或服务通过 insmod 直接加载其他文件，也要备份对应目录和文件。RAM 试启动只临时替换 boot，预先改在 userdata 的模块仍会生效。
 
+按[板级内核构建说明](../README.md#升级板级内核)设置版本、源码摘要和输出目录。
+
+```sh
+scripts/download-build-kernel cmi-fedora "$VERSION" "$SOURCE_SHA256" "$BUILD_OUT"
+LINUX_SRC="$BUILD_OUT/cmi-fedora-src"
+KERNEL_OUT="$BUILD_OUT/cmi-fedora"
+MODULE_DIR="$KERNEL_OUT/install/lib/modules/$VERSION"
+```
+
+用 `$KERNEL_OUT/Image`、上述模块目录和原根盘的 UUID 与标记[封装新版 boot](#封装启动镜像)。构建双入口时，保留旧版模块，在原命令后追加旧版 **原始 Linux boot v2** 的路径与摘要：
+
+```sh
+scripts/build-cmi-uboot "$UBOOT_ARCHIVE" "$OUT/linux-boot.img" "$RAW_SHA256" \
+    "$LINUX_SRC/Documentation/images/logo.svg" "$JETBRAINS_TTF" "$OUT/uboot" \
+    "$PREVIOUS_RAW_BOOT" "$PREVIOUS_RAW_SHA256"
+```
+
+两版须使用相同的 ABL DTB 表和启动参数，并以不同的 `uname -r` 并存模块。打包器校验 ABL 输入和最终镜像大小。校验失败时沿用单入口及机外旧 boot。手选旧版后，核对 `cmi.entry=previous`、`uname -r` 和根挂载。
+
+使用 DNF5 的 Fedora 根可在 `/etc/dnf/libdnf5.conf.d/90-cmi-board-kernel.conf` 保存以下配置。日常升级会跳过 Fedora 通用内核及配套模块、EFI GRUB 和 shim 包。板级内核仍用配套 boot 和模块升级。
+
+```ini
+[main]
+excludepkgs=kernel,kernel-core,kernel-modules*,kernel-devel*,kernel-debug*,kernel-uki*,grub2*,shim-aa64
+```
+
+用 `dnf --dump-main-config | grep '^excludepkgs'` 核对生效配置，再用 `dnf --cacheonly --assumeno upgrade` 预览已有仓库缓存中的事务。实机 Fedora 45 曾在通用 `kernel-core` 的安装后脚本等待约 3 分钟，且 `grub2-efi-aa64` 报找不到 `/boot/efi/EFI/fedora`。应用上述规则后，缓存预览仍列出 29 个用户空间更新，内核与 EFI 启动包均未进入事务。整轮升级耗时尚未复测。
+
 给自己构建的内核增编外部模块时，`KBUILD_DIR` 指向该次 `$OUT/kernel/build`，原源码树仍需位于构建时的路径。`MOD_SRC` 为含 Kbuild 的外部模块目录，`MODULE` 为要签名的 .ko 绝对路径。在与原构建一致的工具链中执行：
 
 ```sh
@@ -164,11 +192,11 @@ modinfo -F sig_key "$MODULE"
 
 ## 当前保留版
 
-**小米 10 Pro 国行 J2 · Fedora Server 45 aarch64 · Linux 7.3.7 · Adreno 650**。默认启动进入 Fedora 文本控制台。完整恢复镜像绑定本机根卷，仅供同机维护。
+**小米 10 Pro 国行 J2 · Fedora Server 45 aarch64 · Linux 7.4.0 · Adreno 650**。默认启动进入 Fedora 文本控制台。以下硬件功能记录沿用 7.3.7 的验收，7.4.0 的复测范围见默认 boot 段。完整恢复镜像绑定本机根卷，仅供同机维护。
 
 **当前安装状态。** 维护机继续使用精简后的原 Fedora 根目录，已安装的 RPM 清单与 slim-r1 一致。另建的 slim-r1 根盘已通过离线校验，尚未写入手机或从该根盘冷启动。
 
-**默认 boot。** 维护机使用带 J2 霍尔输入和 SPMI 引用修正的镜像。按镜像长度 64,274,432 字节从 boot 分区读回，SHA-256 为 `7743c35315cd8cc1a7dfbfc5613e1bf4fc88b10001757f55a78f6ede81275694`。[设备树与写后验证](fedora.md#j2-的-spmi-与霍尔输入)
+**默认 boot。** 音量减菜单显示 `Fedora Server 7.4.0` 和 `Fedora Server 7.3.7`，倒计时自动启动 7.4.0。更新首屏标志后，从 boot 分区按镜像长度读回 126,590,976 字节，SHA-256 为 `725df91a52eabcf861f841fccd0047376609e66760eea24155800a9af48e7869`。新版通过普通重启及拔线冷启动，确认原 Fedora 子目录挂载、USB SSH 可用、Wi-Fi 网关 3/3 可达。
 
 **根盘模块。** 蓝牙应答修复通过更新签名的 `hci_uart.ko` 生效。三轮普通重启均核对了加载模块的 GNU build ID，为 `866e848ef6969090804aa6f4e5effe7dd5d57391`。音频模块包中，`soundwire_qcom` 的 build ID 为 `b9de2315d3d398a9a277e90f3faf85eda99bc54b`，含耳机状态只读修正的 `snd_soc_wcd938x` 为 `621aeee1c36b0ab62fe2a676deb31bf2568fa41a`。[蓝牙模块校验](fedora.md#qca6390-串口变速与命令应答) · [耳机检测模块校验](fedora.md#j2-耳机检测控件的状态恢复)
 

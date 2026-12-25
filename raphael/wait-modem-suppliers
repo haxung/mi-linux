@@ -2,7 +2,7 @@
 # rmtfs -s starts MPSS. Only the community kernel needs this readiness gate.
 set -eu
 case "$(uname -r)" in
-    7.3.7-raphael-r1|7.3.7-raphael-r2) ;;
+    7.3.7-raphael-r1|7.3.7-raphael-r2|7.4.0-raphael-r2) ;;
     *) exit 0 ;;
 esac
 modprobe qrtr_smd

@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+[ "$(uname -r)" = 7.4.0-raphael-r2 ] || exit 0
+for dsp in /sys/class/remoteproc/remoteproc*; do
+    [ -r "$dsp/name" ] && [ "$(cat "$dsp/name")" = adsp ] || continue
+    [ "$(basename "$(readlink -f "$dsp/device")")" = 17300000.remoteproc ] || continue
+    [ "$(cat "$dsp/state")" = running ] || exit 0
+    echo 'Stopping Raphael ADSP before modem shutdown'
+    echo stop > "$dsp/state"
+    echo "Raphael ADSP state after stop: $(cat "$dsp/state")"
+    exit 0
+done

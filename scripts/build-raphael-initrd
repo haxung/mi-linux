@@ -1,26 +1,32 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Carry the working Debian early userspace forward to the R2 module set.
 set -euo pipefail
-if [[ $# != 3 ]]; then
-    echo "Usage: $0 WORKING-R1-INITRD VERIFIED-R2-PACKAGE-DIR NEW-INITRD" >&2
+if [[ $# != 3 && $# != 4 ]]; then
+    echo "Usage: $0 WORKING-INITRD PACKAGE-OR-BUILD-DIR NEW-INITRD [CANDIDATE-KERNEL-RELEASE]" >&2
     exit 2
 fi
 base=$(realpath -e -- "$1")
 package=$(realpath -e -- "$2")
 output=$3
-r1=7.3.7-raphael-r1
-r2=7.3.7-raphael-r2
+release=${4:-7.3.7-raphael-r2}
+config=$package/config
+if [[ $# = 4 ]]; then
+    if [[ ! $release =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-raphael-r2$ ]]; then
+        echo 'Expected a raphael build kernel release' >&2
+        exit 2
+    fi
+    config=$package/build/.config
+else
+    (cd "$package" && sha256sum -c SHA256SUMS)
+fi
 [[ ! -e $output && ! -L $output ]]
 stage=$(mktemp -d -- "$(dirname -- "$output")/.raphael-initrd.XXXXXXXX")
 stage=$(realpath -- "$stage")
 trap 'rm -rf -- "$stage"' EXIT
 
-(cd "$package" && sha256sum -c SHA256SUMS)
 for option in RD_ZSTD SCSI_UFS_QCOM PHY_QCOM_QMP_UFS EXT4_FS; do
-    grep -Fxq "CONFIG_$option=y" "$package/config"
+    grep -Fxq "CONFIG_$option=y" "$config"
 done
-# This recipe preserves the single archive used by the working phone.
 unmkinitramfs "$base" "$stage/tree"
 tree=$stage/tree
 shopt -s nullglob dotglob
@@ -31,11 +37,51 @@ if [[ ${#entries[@]} = 1 && ${entries[0]} = "$tree/main" ]]; then tree=$tree/mai
 }
 mods=$tree/usr/lib/modules
 versions=("$mods"/*)
-[[ ${#versions[@]} = 1 && ${versions[0]} = "$mods/$r1" ]]
-mv -- "$mods/$r1" "$stage/old-modules"
-tar -xzf "$package/modules.tar.gz" -C "$mods"
+if [[ ${#versions[@]} != 1 || ! -d ${versions[0]:-} ]]; then
+    echo 'Expected one kernel module directory in the working initrd' >&2
+    exit 1
+fi
+[[ $# = 4 || ${versions[0]} = "$mods/7.3.7-raphael-r1" ]]
+mv -- "${versions[0]}" "$stage/old-modules"
+if [[ $# = 4 ]]; then
+    cp -a -- "$package/install/lib/modules/$release" "$mods/"
+    rm -f -- "$mods/$release/build" "$mods/$release/source"
+    # Leave drivers that need Debian firmware until after switch_root.
+    python3 - "$stage/old-modules" "$mods/$release" <<'PYMODULES'
+from pathlib import Path
+import sys
+
+previous, candidate = map(Path, sys.argv[1:])
+
+def module_name(path):
+    return Path(path).name.split(".ko", 1)[0].replace("-", "_")
+
+dependencies = {}
+for line in (candidate / "modules.dep").read_text().splitlines():
+    module, required = line.split(":", 1)
+    dependencies[module] = required.split()
+
+early = {module_name(path) for path in previous.rglob("*.ko*") if path.is_file()}
+pending = [module for module in dependencies if module_name(module) in early]
+keep = set()
+while pending:
+    module = pending.pop()
+    if module not in keep:
+        keep.add(module)
+        pending.extend(dependencies[module])
+
+order = candidate / "modules.order"
+entries = order.read_text().splitlines()
+order.write_text("".join(f"{module}\n" for module in entries if module in keep))
+for module in dependencies.keys() - keep:
+    (candidate / module).unlink()
+PYMODULES
+    depmod -b "$tree" -m /usr/lib/modules "$release"
+else
+    tar -xzf "$package/modules.tar.gz" -C "$mods"
+fi
 panel=kernel/drivers/gpu/drm/panel/panel-samsung-ams639rq08.ko
-[[ -s $mods/$r2/$panel && -s $mods/$r2/modules.dep.bin ]]
+[[ -s $mods/$release/$panel && -s $mods/$release/modules.dep.bin ]]
 for fw in a630_sqe.fw a640_gmu.bin sm8150/Xiaomi/raphael/a640_zap.mbn; do
     test -s "$tree/usr/lib/firmware/qcom/$fw"
 done
@@ -43,7 +89,7 @@ done
     cpio --null --quiet -o -H newc --owner=0:0 | zstd -q -T0 -o "$stage/initrd.img")
 (( $(stat -c %s "$stage/initrd.img") <= 128 * 1024 * 1024 ))
 lsinitramfs "$stage/initrd.img" > "$stage/members"
-for member in init scripts/raphaeltrial "usr/lib/modules/$r2/$panel" "usr/lib/modules/$r2/modules.dep.bin"; do
+for member in init scripts/raphaeltrial "usr/lib/modules/$release/$panel" "usr/lib/modules/$release/modules.dep.bin"; do
     grep -Fxq "$member" "$stage/members"
 done
 ln -T -- "$stage/initrd.img" "$output"

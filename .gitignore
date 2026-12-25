@@ -5,6 +5,7 @@
 /.aws/
 /out/
 /work/
+/.kernel-trial-7.4/
 /local-release/
 *.img
 *.ext4

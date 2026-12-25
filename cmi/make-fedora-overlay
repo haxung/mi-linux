@@ -1,6 +1,5 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Assemble repository-owned services and a matching signed module set for a fresh Fedora root.
 set -euo pipefail
 [[ $# = 5 ]] || { echo "Usage: $0 MODULE-DIR UBOOT-OUT MODEM-IMAGE-DIR VENDOR-FIRMWARE-DIR NEW-OVERLAY" >&2; exit 2; }
 board=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +9,7 @@ modem=$(realpath -e "$3")
 vendor=$(realpath -e "$4")
 out=$(realpath -m "$5")
 release=${mods##*/}
-[[ $release = 7.3.7 && ! -e $out && ! -L $5 ]]
+[[ $release =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ! -e $out && ! -L $5 ]]
 [[ -d $mods/kernel && -s $mods/modules.dep && -s $fit/tux.ppm && -s $fit/COPYING-logo ]]
 for list in fedora-modules microphone-modules; do
     while IFS= read -r module; do
@@ -21,7 +20,7 @@ stage=$(mktemp -d "$(dirname "$out")/.cmi-overlay.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 dest="$stage/usr/lib/modules/$release"
 mkdir -p "$dest" "$stage/usr/local/sbin" "$stage/usr/local/share/cmi"
-# Accept only installed modules and depmod metadata. Build trees can contain private keys.
+# Copy installed modules only. Build trees may contain signing keys.
 while IFS= read -r -d '' ko; do
     install -Dm644 "$mods/$ko" "$dest/$ko"
 done < <(cd "$mods" && find kernel -type f -name '*.ko' -print0)
@@ -50,7 +49,6 @@ install -m755 "$board/usb-network" "$stage/usr/local/sbin/cmi-usb-network"
 LC_ALL=C readelf -h "$stage/usr/local/sbin/cmi-screen" | grep -q 'Machine:.*AArch64'
 python3 "$board/make-boot-tones.py" "$stage/usr/local/share/cmi"
 install -m644 "$fit/tux.ppm" "$fit/COPYING-logo" "$stage/usr/local/share/cmi/"
-# Only the J2 firmware members used by the Linux drivers are copied.
 fw="$stage/usr/lib/firmware"
 for ext in mdt b{00..18}; do
     install -Dm644 "$modem/adsp.$ext" "$fw/qcom/cmi/adsp.$ext"

@@ -53,12 +53,14 @@ def main():
             parser.error(f"unexpected source file: {path}")
     args.out.mkdir(parents=True, exist_ok=True)
     png = args.out / "tux.png"
-    subprocess.run(["rsvg-convert", "--width", "432", "--background-color", "black",
+    width, height = 576, 704
+    subprocess.run(["rsvg-convert", "--width", str(width * 2), "--background-color", "black",
                     "-o", str(png), str(args.linux_logo_svg)], check=True)
     with Image.open(png) as source:
-        image = source.convert("RGB")
-        if image.size != (432, 528):
+        if source.width != width * 2 or abs(source.height - height * 2) > 1:
             parser.error("unexpected Tux geometry")
+        image = source.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+        image.save(png)
         image.save(args.out / "tux.bmp")
         image.save(args.out / "tux.ppm")
     render_font(args.jetbrains_mono_regular_ttf, args.out / "font.h")

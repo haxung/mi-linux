@@ -2,7 +2,7 @@
 
 构建 U-Boot、首屏和控制台字体前，请安装 Pillow，执行 `export JETBRAINS_TTF="$TTF"`，其中 `TTF` 指向 JetBrains Mono v2.304 Regular 的绝对路径。部署关机画面前，在工作站运行 `scripts/raphael-boot-art font "$TTF" /tmp/menu-ascii-16x32.bin`，再把生成文件复制到手机的私有目录，在手机上将 `MENU_FONT` 设为该文件的绝对路径。
 
-Redmi K20 Pro 维护机运行 Debian 13.8、Linux `7.3.7-raphael-r1`。当前默认 U-Boot 的 SHA-256 为 `e61119ccf9e9d33f26dd75f94442d750eb68ffa339c6255008c39d3d4b6f1f74`。从 RAM 试启动后，已将同一镜像写入 boot。普通重启后完整读回 128 MiB 分区，镜像覆盖的 638,976 字节逐字节一致。该次启动确认 KASLR、实时调度、板载声卡注册及 Venus 的四项 1080p30 像素比对通过。[候选包校验](#校验候选内核包) · [操作前准备与原厂恢复](../docs/preparation-and-recovery.md)
+Redmi K20 Pro 维护机运行 Debian 13.8，默认内核为 Linux `7.4.0-raphael-r2`。按住音量减打开 U-Boot 菜单，可选择 `Debian 7.4.0-raphael-r2` 或 `Debian 7.3.7-raphael-r1`。7.4.0 的 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试。默认入口写入后，普通重启核对了根盘、USB SSH 和 Wi-Fi，并按镜像长度读回 638,976 字节，SHA-256 为 `5ede7800f6066a72e67bb7f5670fca02946a1a5f9fa5d8a1a55c9d6c15b465f1`。板载声卡仍偶发缺失。[板载音频](#扬声器音量与板载双麦) · [操作前准备与原厂恢复](../docs/preparation-and-recovery.md)
 
 ## 待办与验收
 
@@ -11,14 +11,13 @@ Redmi K20 Pro 维护机运行 Debian 13.8、Linux `7.3.7-raphael-r1`。当前默
 | 已复现 | AirPods Pro 的 mSBC 宽带麦克风采样全零。A2DP 播放和 CVSD 窄带采集已通过。 | 固定耳机和声源，切换 CVSD、mSBC，定位宽带模式从哪里开始输出全零，修复后复测采样和语音回听。[蓝牙音频](#无桌面蓝牙音频) |
 | 部分可用 | Sensor Core 已注册，固件写入 `temp.json` 仍被拒绝。 | 验证传感器能否持续输出随动作变化的读数，记录写请求对采样的影响。[传感器注册表](#传感器注册表) |
 | 待实机验收 | 电池 40% / 80% 限充循环。 | 已有 18 次在 80% 请求暂停 USB 输入的日志，另有 6 次在同一服务运行期间先暂停、后恢复；恢复日志未记录电量。需连续记录上下阈值、电池净电流和充电状态。 |
-| 待 RAM 试启动 | R2 候选已整合 Adreno 和 Venus 修复，维护机默认内核仍为 R1。 | 用独立的 vendor 启动文件和 R2 模块，从 RAM 启动候选 U-Boot，复测 Vulkan 和四项 1080p30 视频比对。[候选包校验](#校验候选内核包) |
 | 待部署验收 | 原厂 Android 首装 Debian。 | 首装验证根盘、initrd、首次登录和恢复。 |
-| 暂缓，等复现 | 板载声卡偶发缺失；另有声卡已注册但双麦静音的记录。 | 掉卡时核对自动恢复服务是否触发；有卡时用已知测试音检查两路 PCM。[板载音频](#扬声器音量与板载双麦) |
-| 暂缓，等复现 | 普通重启曾在大 Tux 停留约三分钟，具体阻塞点未知。 | 对齐实屏、工作站 USB 枚举时间与手机的退出日志。[关机采集脚本](observe-shutdown) |
+| 已复现 | 7.4.0 偶发声卡注册超时，自动重启 ADSP 有时能恢复。 | 核对超时轮次的 SLIMbus 应答与恢复服务结果。[板载音频](#扬声器音量与板载双麦) |
+| 已缓解 | 调整 ADSP 停止顺序后，实测重启退出阶段约 5 秒。 | 拔线实屏复测是否仍卡在大 Tux，并与退出日志对照。[关机采集脚本](observe-shutdown) |
 
 SIM 蜂窝数据按当前范围跳过。
 
-当前默认版已完成一次拔线冷启动。一次长按关机，保持黑屏 30 秒后按键开机，倒计时自动进入 Debian。接回 USB 后 SSH 可用，启动 ID 已更换，默认入口、内核和子目录根挂载匹配，KASLR 已启用，四个远程处理器均在运行。无线网关 3/3 可达，[Vulkan](check-vulkan) 四帧与软件参考逐字节一致。
+旧版 `7.3.7-raphael-r1` 已完成拔线冷启动。7.4.0 的上述默认入口验收为普通重启。旧版冷启动记录如下。一次长按关机，保持黑屏 30 秒后按键开机，倒计时自动进入 Debian。接回 USB 后 SSH 可用，启动 ID 已更换，默认入口、内核和子目录根挂载匹配，KASLR 已启用，四个远程处理器均在运行。无线网关 3/3 可达，[Vulkan](check-vulkan) 四帧与软件参考逐字节一致。
 
 ## Debian 启动布局与内核包
 
@@ -26,9 +25,9 @@ SIM 蜂窝数据按当前范围跳过。
 
 | 位置 | 当前布局及回退所需文件 |
 |---|---|
-| `boot` | Android boot v0 封装的 U-Boot。最近回退版的小镜像 SHA-256 为 `bbf7d33e5a4edf50dd2f759b4ccdda2858ff21b40800de22723355347c99cc33`。工作站已保留并校验该版完整 128 MiB 分区。 |
-| `vendor` | 当前版与最近回退版共用 `/trial737/drmva01.efi`、`/trial737/venus01.dtb`、`/debian13trial/initrd.img`。三件均已备份。 |
-| `userdata` | 根为 `/var/lib/raphael-debian-trial/root`，内含板级固件、服务和 `/lib/modules/7.3.7-raphael-r1`。U-Boot 按 GPT 分区名找到 userdata 并传递该卷的 UUID，initrd 根据 `boot=raphaeltrial` 切根。 |
+| `boot` | Android boot v0 封装的 U-Boot，默认启动 7.4.0，菜单可选 7.3.7。工作站另有升级前的完整 128 MiB 分区备份。 |
+| `vendor` | 7.4.0 使用 `/linux-7.4.0/` 下的 `linux.efi`、`raphael.dtb` 和 `initrd.img`。7.3.7 使用 `/trial737/drmva01.efi`、`/trial737/venus01.dtb` 和 `/debian13trial/initrd.img`。 |
+| `userdata` | 根为 `/var/lib/raphael-debian-trial/root`，内含板级固件、服务及 `/lib/modules/` 下的 `7.4.0-raphael-r2`、`7.3.7-raphael-r1`。U-Boot 按 GPT 分区名找到 userdata 并传递该卷的 UUID，initrd 根据 `boot=raphaeltrial` 切根。 |
 
 从仓库根目录使用全新的 Linux v7.3.7 源树和输出目录构建：
 
@@ -40,7 +39,7 @@ scripts/build-kernel raphael "$LINUX_SRC" "$OUT"
 
 ### 校验候选内核包
 
-R2 供已有 Debian 根盘的设备试用，目前仅有本地候选。工作站已核对 EFI 内嵌配置、DTB 固件路径及 IOVA 窗口、594 个 arm64 模块的版本和依赖，并从源码包还原了编译源树。
+以下摘要对应此前的 7.3.7 R2 候选包，适用于已有 Debian 根盘的试用。工作站已核对 EFI 内嵌配置、DTB 固件路径及 IOVA 窗口、594 个 arm64 模块的版本和依赖，并从源码包还原了编译源树。
 
 从维护者取得同一版本的二进制包和源码包，放在同一目录。将 `PACKAGE_DIR` 设为该目录，在仓库根目录运行下列命令。[raphael 候选包摘要](SHA256SUMS)用于校验收到的归档，二进制包内的 `SOURCE.sha256` 用于核对配套源码。
 
@@ -103,6 +102,39 @@ systemctl enable --now raphael-feedback.service
 
 声卡就绪后开机响三声升调，关机或重启响三声降调。USB 电源接入、断开分别响两声升调、降调。服务按 PM8150B 的 USBIN 电压判断插拔，跳过 OTG 对外供电；播放后恢复 ALSA 路由。本机已实听四种提示音，普通重启实屏显示开关机 Tux。拔线等五秒再接回，可用 `journalctl -b -u raphael-feedback` 核对 `played unplug`、`played plug`。启用持久日志后可用 `journalctl -b -1 -u raphael-feedback -u plymouth-reboot` 查上次重启，关机对应 `plymouth-poweroff`。
 
+## 构建并保留两个内核入口
+
+日常 Debian 软件包通过 APT 更新。U-Boot 从 vendor 的固定路径加载板级内核和 initrd，Debian 的通用内核包更新不会切换这两个菜单入口。板级内核按下列流程升级。
+
+按[板级内核构建说明](../README.md#升级板级内核)设置版本、源码摘要和输出目录。记录 userdata UUID 和 FSROOT，离机备份现有 boot、vendor 启动文件和配套模块。
+
+```sh
+scripts/download-build-kernel raphael "$VERSION" "$SOURCE_SHA256" "$BUILD_OUT"
+KERNEL_OUT="$BUILD_OUT/raphael"
+KERNEL_RELEASE="$VERSION-raphael-r2"
+scripts/build-raphael-initrd "$WORKING_INITRD" "$KERNEL_OUT" \
+    "$KERNEL_OUT/initrd.img" "$KERNEL_RELEASE"
+(cd "$KERNEL_OUT" && sha256sum linux.efi raphael.dtb initrd.img > SHA256SUMS)
+```
+
+制作 initrd 需要 Python 3 和 kmod。脚本沿用原 initrd 中的早期模块及其依赖，其余模块在切根后加载。
+
+将新版模块从 `$KERNEL_OUT/install/lib/modules/$KERNEL_RELEASE` 装入同一 Debian 根中的对应版本目录。把经过摘要校验的三个启动文件放入 vendor 上独立的 `/linux-$VERSION/`。若该版本目录已存在，先确认它是否被任何工作入口引用。`PREVIOUS_EFI`、`PREVIOUS_DTB` 和 `PREVIOUS_INITRD` 取当前工作版实际使用的 vendor 绝对路径，`PREVIOUS_RELEASE` 取该版的 `uname -r`。构建出的镜像自动启动新版，音量减菜单会列出 Debian 和各自的内核版本。
+
+```sh
+RAPHAEL_KERNEL_RELEASE="$KERNEL_RELEASE" \
+RAPHAEL_FALLBACK_KERNEL_RELEASE="$PREVIOUS_RELEASE" \
+RAPHAEL_KERNEL_FILE="/linux-$VERSION/linux.efi" \
+RAPHAEL_DTB_FILE="/linux-$VERSION/raphael.dtb" \
+RAPHAEL_INITRD_FILE="/linux-$VERSION/initrd.img" \
+RAPHAEL_FALLBACK_KERNEL_FILE="$PREVIOUS_EFI" \
+RAPHAEL_FALLBACK_DTB_FILE="$PREVIOUS_DTB" \
+RAPHAEL_FALLBACK_INITRD_FILE="$PREVIOUS_INITRD" \
+    scripts/build-raphael-uboot "$UBOOT_ARCHIVE" "$UBOOT_OUT"
+```
+
+按[临时直启流程](#自建-u-boot-临时直启-debian)校验镜像，从 RAM 分别试两个入口，并核对原有板级功能。
+
 ## 自建 U-Boot 临时直启 Debian
 
 以下命令在工作站的仓库根目录执行。准备 GNU make、主机 C 工具链、patch、`gcc-aarch64-linux-gnu`、bison、flex、bc、swig、Python 3 开发头文件、pyelftools、setuptools、OpenSSL 和 GnuTLS 开发头文件、xxd、device-tree-compiler、gzip 及 AOSP mkbootimg。构建工具校验固定的板级源码归档并编译[直启环境](debian-uboot.env)。
@@ -144,7 +176,7 @@ test "$actual" = "$expected"
 
 在 R2 上复测 USB SSH、无线网关、[Vulkan](check-vulkan)和[四项 1080p30 视频比对](#venus-视频)。用 `journalctl -k -b -g KASLR` 检查 `KASLR enabled`，用 `systemd-run --wait --pipe chrt -r 1 true` 验证实时调度。菜单系列共用 `raphael.uboot_revision=debian-2`，保留本次试启动镜像的摘要。[U-Boot 随机数修复](uboot-prng.patch)
 
-**实体按键菜单。** 平时四秒后自动直启 Debian。要进菜单，松开电源键，按住音量减，等首屏的 `Hold VOL- for U-Boot menu` 变为 `Release VOL- to open menu` 后松手。音量上下移动，短按电源确认 `Start Debian`、`Restart` 或 `Shutdown`。手选 Debian 时命令行包含 `raphael.uboot_menu=volume-down`。加载失败回到 U-Boot 时，屏幕显示失败步骤或 vendor 路径，五秒后返回菜单。维护机拔线实测：手选 Restart 后重新出现首屏，手选 Shutdown 后黑屏保持 30 秒，随后按键开机、上下导航并选择 Start Debian。进入 Debian 后确认了手选标记，整轮菜单操作前后扬声器控件均为 10/20。需要早期串口日志时，用新的输出目录在构建命令末尾加 `--usb-log`，准备工作站的 USB ACM 读取权限；此诊断版会等待工作站连接。
+**实体按键菜单。** 平时四秒后自动直启 Debian。要进菜单，松开电源键，按住音量减，等首屏的 `Hold VOL- for U-Boot menu` 变为 `Release VOL- to open menu` 后松手。音量键选择 Debian 内核、`Restart` 或 `Shutdown`，短按电源确认。手选 Debian 时命令行包含 `raphael.uboot_menu=volume-down`。加载失败回到 U-Boot 时，屏幕显示失败步骤或 vendor 路径，五秒后返回菜单。维护机拔线实测：手选 Restart 后重新出现首屏，手选 Shutdown 后黑屏保持 30 秒，随后按键开机、上下导航并选择 Start Debian。进入 Debian 后确认了手选标记，整轮菜单操作前后扬声器控件均为 10/20。需要早期串口日志时，用新的输出目录在构建命令末尾加 `--usb-log`，准备工作站的 USB ACM 读取权限；此诊断版会等待工作站连接。
 
 **写为默认及恢复。** 上面的 R2 内核、根挂载、DTB 和功能复测均通过，且已验证音量减菜单和离机备份后，回到原厂 Fastboot，用同一镜像和摘要写入 boot：
 
@@ -155,6 +187,14 @@ scripts/raphael-fastboot install "$OUT/raphael-debian-uboot.img" "$BOOT_SHA256"
 重启后再次确认入口、DTB 和根目录，并按镜像实际长度逐字节比对 boot 读回。回退时，在原厂 Fastboot 核对 product 及完整 boot 备份的摘要，执行 `fastboot -s "$ANDROID_SERIAL" flash boot "$ORIGINAL_BOOT"`，成功后再执行 `fastboot -s "$ANDROID_SERIAL" reboot`。
 
 **关机采集。** 在计划重启前以 root 在手机运行 [observe-shutdown](observe-shutdown)，或从工作站执行 `ssh "$ADMIN@$PHONE" sh -s < raphael/observe-shutdown`。记录手机端输出目录。采集跨过 SSH 断开阶段，每两秒记录 systemd 任务与不可中断睡眠进程，最多 150 次。重启后对照 `exit.jobs`、`exit.journal` 与工作站记录的 USB 消失、恢复时间。
+
+7.4.0-raphael-r2 的一次重启采样中，`rmtfs` 停止 modem 时等了约 22 秒，内核记录了向 ADSP 发送子系统事件和 GLINK 清理请求超时。启用以下关机顺序后，下一次重启先停止 ADSP，`rmtfs` 在不足 1 秒内退出，Plymouth 启动到 systemd 交接重启约 5 秒。ADSP 自身仍记录了一次应答超时。
+
+```sh
+install -Dm755 raphael/stop-adsp /usr/local/libexec/raphael74-stop-adsp
+install -Dm644 raphael/raphael74-shutdown-order.service /etc/systemd/system/raphael74-shutdown-order.service
+systemctl enable --now raphael74-shutdown-order.service
+```
 
 **首屏与控制台字体。** 小 Tux 首屏与 U-Boot 菜单共用 JetBrains Mono v2.304 Regular 的 16×32 ASCII 点阵，输出附带 `FONT-LICENSE.txt`。首屏生成器只接受已验证布局的 64 MiB 原机 logo 备份，SHA-256 为 `ddf4084aa073549d5a9f26717f3e32abcb48389218b43bc053056288b6d6e9b8`。以下命令在工作站生成新文件。若要安装 logo，需另行核对设备、logo 分区及候选摘要。[字体上游](https://github.com/JetBrains/JetBrainsMono/tree/v2.304) · [字体许可](font/OFL.txt)
 
@@ -243,10 +283,10 @@ amixer -c Raphael sget 'Raphael Speaker'
 
 实测实体音量减将扬声器控件从 20 降至 18，重启后仍为 18。板载双麦使用原厂 `handset-mic` 的 ADC3、ADC1，经 SLIMbus TX0/TX1 录制 48 kHz 双声道。三次普通启动均录满 5 秒，两路均拾到 750/1250 Hz 测试音，无削波，测试后混音控件已还原。
 
-- **无声卡。** 查看 `/proc/asound/cards`、`/sys/kernel/debug/devices_deferred` 和 `journalctl -b -u raphael-audio-recovery`。曾在 SLIMbus QMI 与 ADSP GLINK intent 同时超时的现场，通过停止并重新启动 ADSP 恢复声卡和双麦。[开机恢复服务](raphael-audio-recovery.service)在缺卡且本轮同时出现这两种超时时才[重启一次 ADSP](recover-audio)。服务安装后的三轮声卡均自行注册，自动触发路径待故障再现。
+- **无声卡。** 查看 `/proc/asound/cards`、`/sys/kernel/debug/devices_deferred` 和 `journalctl -b -u raphael-audio-recovery`。驱动在选择 SLIMbus 硬件实例超时后结束本次注册。[开机恢复服务](raphael-audio-recovery.service)每 3 秒检查一次，最多等待约 90 秒。只有缺卡且本轮同时出现 SLIMbus QMI、ADSP GLINK 超时才[重启 ADSP](recover-audio)，每次开机最多一次，再等约 20 秒检查播放和录音设备。实测自动恢复有成功和失败记录。两版 RAM 诊断内核成功时均收到并匹配 SLIMbus 应答。7.4.0 的受控失败轮次未在 QRTR 收包点观察到该应答，根因仍待定位。7.3.7 的历史日志也记录过同样的超时。
 - **有声卡但静音。** 曾在两个 ADC 已上电、PCM 为 RUNNING 时录得双路全零。用已知声源录音，执行 `ffmpeg -hide_banner -i /tmp/raphael-mics.wav -af astats -f null -` 检查左右声道峰值。两路均为 `-inf` 时保留该轮录音、混音控件和内核日志。
 
-当前默认版在冷启动前后各录满 5 秒，控件均复原。第一路在两个时段分别拾到 750 和 1250 Hz，两次录音都没有削波。第二路的最大峰值出现在录音起点。另在手选 Debian 后按第一路确定的发声时段分析，第二路的两次 750 Hz 幅度为 4.65、4.38（静音段中位数 0.4），两次 1250 Hz 为 1.6、1.1（静音段 0.2）。第二路也有同步响应，电平较弱。
+7.3.7 保留版在冷启动前后各录满 5 秒，控件均复原。第一路在两个时段分别拾到 750 和 1250 Hz，两次录音都没有削波。第二路的最大峰值出现在录音起点。另在手选 Debian 后按第一路确定的发声时段分析，第二路的两次 750 Hz 幅度为 4.65、4.38（静音段中位数 0.4），两次 1250 Hz 为 1.6、1.1（静音段 0.2）。第二路也有同步响应，电平较弱。
 
 维护机仍使用 Debian 板级固件。与同机型 EEA 线刷包比对，15 个 ADSP 分段中有 12 个不同，modem 的 MDT 也不同。
 
@@ -292,7 +332,7 @@ raphael-check-video --full-hd --decode-only
 raphael-check-video --full-hd
 ```
 
-Debian 13.8 的发行版 FFmpeg 7.1.6 已通过上述四条命令；可用发行版包更新 FFmpeg，升级后按同一流程复测。当前默认版重启后的 1080p30 硬编硬解及独立硬解均逐帧通过。此前另以 5 Mbit/s 硬编 10 秒，两种码流各解出 300 帧，完整像素摘要与软解一致。
+Debian 13.8 的发行版 FFmpeg 7.1.6 已通过上述四条命令；可用发行版包更新 FFmpeg，升级后按同一流程复测。7.3.7 保留版重启后的 1080p30 硬编硬解及独立硬解均逐帧通过。此前另以 5 Mbit/s 硬编 10 秒，两种码流各解出 300 帧，完整像素摘要与软解一致。
 
 `scripts/build-kernel raphael` 包含以下板级修复。维护机的三个 Venus 模块位于 `/lib/modules/7.3.7-raphael-r1/updates/raphael-venus/`，可分别用 `modinfo -n` 核对 `venus_core`、`venus_enc`、`venus_dec` 的加载路径。
 
