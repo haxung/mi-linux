@@ -77,7 +77,7 @@ make qcom_defconfig qcom-phone.config
     --disable EFI_CAPSULE_FIRMWARE_RAW --disable BOOT_RETRY --disable RETRY_BOOTCMD
 make olddefconfig
 grep -Fxq '# CONFIG_WATCHDOG_AUTOSTART is not set' .config
-for option in CMD_WDT CMD_BOOTI CMD_XIMG CMD_BOOTMENU CMD_VIDCONSOLE BMP_24BPP SAVE_PREV_BL_FDT_ADDR SAVE_PREV_BL_INITRAMFS_START_ADDR; do
+for option in SYSRESET_QCOM_PSHOLD SYSRESET_CMD_POWEROFF CMD_WDT CMD_BOOTI CMD_XIMG CMD_BOOTMENU CMD_VIDCONSOLE BMP_24BPP SAVE_PREV_BL_FDT_ADDR SAVE_PREV_BL_INITRAMFS_START_ADDR; do
     grep -Fxq "CONFIG_${option}=y" .config || { echo "Missing CONFIG_$option" >&2; exit 1; }
 done
 make -j"${JOBS:-4}"

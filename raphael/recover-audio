@@ -6,14 +6,22 @@ card=/proc/asound/Raphael
 [ ! -d "$card" ] || exit 0
 tr '\000' '\n' < /sys/firmware/devicetree/base/compatible | grep -Fxq xiaomi,raphael || exit 0
 
+kernel_logged() {
+    journalctl -b -k -q -n 1 --no-pager -o cat -g "$1" | grep -q .
+}
+
 i=0
 while [ "$i" -lt 30 ]; do
     [ ! -d "$card" ] || exit 0
-    if journalctl -b -k -q -n 1 --no-pager -o cat \
-           -g '171c0000\.slim-ngd: qmi init fail, ret:-110' | grep -q . &&
-       journalctl -b -k -q -n 1 --no-pager -o cat \
-           -g '17300000\.remoteproc:glink-edge: intent request timed out' | grep -q .; then
-        break
+    if kernel_logged '17300000\.remoteproc:glink-edge: intent request timed out'; then
+        if kernel_logged '171c0000\.slim-ngd: qmi init fail, ret:-110'; then
+            reason='SLIMbus QMI timeout'
+            break
+        elif kernel_logged '17300000\.remoteproc: timeout waiting for subsystem event response' &&
+             kernel_logged 'sound: deferred probe pending: snd-sm8150-raphael: SLIM Capture 1: codec dai not found'; then
+            reason='ADSP event timeout and deferred SLIM codec'
+            break
+        fi
     fi
     i=$((i + 1))
     sleep 3
@@ -29,7 +37,7 @@ for dsp in /sys/class/remoteproc/remoteproc*; do
         echo 'ADSP recovery already attempted this boot or /run unavailable' >&2
         exit 1
     fi
-    echo 'SLIMbus selection and ADSP GLINK timed out; restarting ADSP'
+    echo "GLINK timeout with $reason; restarting ADSP"
     echo stop > "$dsp/state"
     stopped=$(cat "$dsp/state")
     # Restore our boot reference even if another client kept ADSP running.

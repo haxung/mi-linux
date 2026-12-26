@@ -13,11 +13,11 @@ Redmi K20 Pro 维护机运行 Debian 13.8，默认内核为 Linux `7.4.0-raphael
 | 待实机验收 | 电池 40% / 80% 限充循环。 | 已有 18 次在 80% 请求暂停 USB 输入的日志，另有 6 次在同一服务运行期间先暂停、后恢复；恢复日志未记录电量。需连续记录上下阈值、电池净电流和充电状态。 |
 | 待部署验收 | 原厂 Android 首装 Debian。 | 首装验证根盘、initrd、首次登录和恢复。 |
 | 已复现 | 7.4.0 偶发声卡注册超时，自动重启 ADSP 有时能恢复。 | 核对超时轮次的 SLIMbus 应答与恢复服务结果。[板载音频](#扬声器音量与板载双麦) |
-| 已缓解 | 调整 ADSP 停止顺序后，实测重启退出阶段约 5 秒。 | 拔线实屏复测是否仍卡在大 Tux，并与退出日志对照。[关机采集脚本](observe-shutdown) |
+| 已调整 | 7.4.0 关机时先保存 ALSA 状态，有声卡或 SLIMbus 设备时跳过提前停止 ADSP。 | 拔线关机时核对 Tux 到黑屏的时间。[关机采集脚本](observe-shutdown) |
 
 SIM 蜂窝数据按当前范围跳过。
 
-旧版 `7.3.7-raphael-r1` 已完成拔线冷启动。7.4.0 的上述默认入口验收为普通重启。旧版冷启动记录如下。一次长按关机，保持黑屏 30 秒后按键开机，倒计时自动进入 Debian。接回 USB 后 SSH 可用，启动 ID 已更换，默认入口、内核和子目录根挂载匹配，KASLR 已启用，四个远程处理器均在运行。无线网关 3/3 可达，[Vulkan](check-vulkan) 四帧与软件参考逐字节一致。
+7.4.0 已通过拔线冷启动，重连后核对了内核和关机服务。此次缺卡，未留存对应的关机日志。旧版 `7.3.7-raphael-r1` 冷启动还验证了 USB SSH、子目录根挂载、KASLR、四个远程处理器、无线网关和 [Vulkan](check-vulkan) 四帧输出。
 
 ## Debian 启动布局与内核包
 
@@ -100,7 +100,23 @@ systemctl daemon-reload
 systemctl enable --now raphael-feedback.service
 ```
 
-声卡就绪后开机响三声升调，关机或重启响三声降调。USB 电源接入、断开分别响两声升调、降调。服务按 PM8150B 的 USBIN 电压判断插拔，跳过 OTG 对外供电；播放后恢复 ALSA 路由。本机已实听四种提示音，普通重启实屏显示开关机 Tux。拔线等五秒再接回，可用 `journalctl -b -u raphael-feedback` 核对 `played unplug`、`played plug`。启用持久日志后可用 `journalctl -b -1 -u raphael-feedback -u plymouth-reboot` 查上次重启，关机对应 `plymouth-poweroff`。
+声卡可用时已实听[四种提示音](../docs/phone-interaction-spec.md)，播放后恢复 ALSA 路由。普通重启实屏显示开关机 Tux。拔线等五秒再接回，可用 `journalctl -b -u raphael-feedback` 核对 `played unplug`、`played plug`。启用持久日志后可用 `journalctl -b -1 -u raphael-feedback -u plymouth-reboot` 查上次重启，关机对应 `plymouth-poweroff`。
+
+### 电源键与关机提示
+
+短按电源键切换亮熄屏，默认亮屏 15 秒。按住 3 秒后，屏幕以 U-Boot 同款 JetBrains Mono 16×32 点阵显示 `Release POWER to shut down`，松手后发起关机。首次部署新版时，在手机上的仓库根目录以 root 安装程序和字形。
+
+```sh
+install -Dm755 raphael/screen.py /usr/local/sbin/raphael-screen.py
+install -Dm644 "$MENU_FONT" /usr/local/share/raphael/menu-ascii-16x32.bin
+install -Dm644 raphael/font/OFL.txt /usr/local/share/raphael/OFL.txt
+install -Dm644 raphael/raphael-screen.service /etc/systemd/system/raphael-screen.service
+systemctl daemon-reload
+systemctl enable raphael-screen.service
+systemctl restart raphael-screen.service
+```
+
+用 `journalctl -b -u raphael-screen` 核对提示和松手顺序。重启后查上次关机用 `-b -1`，先用 `journalctl --list-boots` 核对轮次。[两机验收步骤](../docs/phone-interaction-spec.md#实机验收)
 
 ## 构建并保留两个内核入口
 
@@ -186,13 +202,20 @@ scripts/raphael-fastboot install "$OUT/raphael-debian-uboot.img" "$BOOT_SHA256"
 
 重启后再次确认入口、DTB 和根目录，并按镜像实际长度逐字节比对 boot 读回。回退时，在原厂 Fastboot 核对 product 及完整 boot 备份的摘要，执行 `fastboot -s "$ANDROID_SERIAL" flash boot "$ORIGINAL_BOOT"`，成功后再执行 `fastboot -s "$ANDROID_SERIAL" reboot`。
 
-**关机采集。** 在计划重启前以 root 在手机运行 [observe-shutdown](observe-shutdown)，或从工作站执行 `ssh "$ADMIN@$PHONE" sh -s < raphael/observe-shutdown`。记录手机端输出目录。采集跨过 SSH 断开阶段，每两秒记录 systemd 任务与不可中断睡眠进程，最多 150 次。重启后对照 `exit.jobs`、`exit.journal` 与工作站记录的 USB 消失、恢复时间。
+### 关机采集与服务顺序
 
-7.4.0-raphael-r2 的一次重启采样中，`rmtfs` 停止 modem 时等了约 22 秒，内核记录了向 ADSP 发送子系统事件和 GLINK 清理请求超时。启用以下关机顺序后，下一次重启先停止 ADSP，`rmtfs` 在不足 1 秒内退出，Plymouth 启动到 systemd 交接重启约 5 秒。ADSP 自身仍记录了一次应答超时。
+重启前在工作站执行 `ssh "$ADMIN@$PHONE" sh -s < raphael/observe-shutdown`，记录输出目录。[采集脚本](observe-shutdown)在手机上独立运行，每两秒记录 systemd 任务和不可中断睡眠进程，最多 150 次。重启后对照 `exit.jobs`、`exit.journal` 与工作站的 USB 断开和恢复时间。
+
+**7.4.0 关机顺序。** 声卡已注册时，曾在软件重启中卡住超过 110 秒。提示音已正常退出，提前停止 ADSP 的进程在移除 WCD934x 设备时进入 SLIMbus 运行时恢复路径，同时 `alsactl` 正在访问混音控件。跳过提前停止 ADSP 的对照轮次中，USB 在约 3 秒后断开。
+
+[关机服务](raphael74-shutdown-order.service)等提示音、ALSA 状态保存和音频恢复服务退出后，再[检查音频设备](stop-adsp)。有 Raphael 声卡、SLIMbus 总线上仍有设备或无法读取总线目录时，保留 ADSP 交给系统处理。缺卡且总线为空时才在 `rmtfs` 之前停止 ADSP，避免 modem 退出时等待 ADSP 应答约 22 秒。部署后连续三次缺卡状态的软件重启均正常返回 Debian，USB 分别在约 8、7、8 秒后断开。
+
+更新已运行的服务时用 `daemon-reload` 载入顺序，直接重启该服务会执行停止 ADSP 的检查。
 
 ```sh
 install -Dm755 raphael/stop-adsp /usr/local/libexec/raphael74-stop-adsp
 install -Dm644 raphael/raphael74-shutdown-order.service /etc/systemd/system/raphael74-shutdown-order.service
+systemctl daemon-reload
 systemctl enable --now raphael74-shutdown-order.service
 ```
 
@@ -283,7 +306,11 @@ amixer -c Raphael sget 'Raphael Speaker'
 
 实测实体音量减将扬声器控件从 20 降至 18，重启后仍为 18。板载双麦使用原厂 `handset-mic` 的 ADC3、ADC1，经 SLIMbus TX0/TX1 录制 48 kHz 双声道。三次普通启动均录满 5 秒，两路均拾到 750/1250 Hz 测试音，无削波，测试后混音控件已还原。
 
-- **无声卡。** 查看 `/proc/asound/cards`、`/sys/kernel/debug/devices_deferred` 和 `journalctl -b -u raphael-audio-recovery`。驱动在选择 SLIMbus 硬件实例超时后结束本次注册。[开机恢复服务](raphael-audio-recovery.service)每 3 秒检查一次，最多等待约 90 秒。只有缺卡且本轮同时出现 SLIMbus QMI、ADSP GLINK 超时才[重启 ADSP](recover-audio)，每次开机最多一次，再等约 20 秒检查播放和录音设备。实测自动恢复有成功和失败记录。两版 RAM 诊断内核成功时均收到并匹配 SLIMbus 应答。7.4.0 的受控失败轮次未在 QRTR 收包点观察到该应答，根因仍待定位。7.3.7 的历史日志也记录过同样的超时。
+- **无声卡。** 查看 `/proc/asound/cards`、`/sys/kernel/debug/devices_deferred` 和 `journalctl -b -u raphael-audio-recovery`。[开机恢复服务](raphael-audio-recovery.service)每 3 秒检查一次，最多等待约 90 秒。缺卡且本轮 ADSP GLINK 请求超时时，满足以下任一条件才[重启 ADSP](recover-audio)。
+  - SLIMbus QMI 选择实例失败，返回 `-110`。
+  - ADSP 子系统事件应答超时，且声卡延迟探测报 `SLIM Capture 1: codec dai not found`。7.4.0 冷启动实测此时 SLIMbus 控制器已绑定，总线上没有设备。手动重启 ADSP 后播放和录音节点出现，开机音播放命令成功。
+
+  每次开机最多自动重启一次 ADSP。重启后最多等约 20 秒检查播放和录音设备。离线等待 3 秒再启动的对照试验有成功也有失败，未保留该延时。7.4.0 上在 QMI 失败后卸载 `slim_qcom_ngd_ctrl` 曾触发 `slim_unregister_controller` 的 `ida_free` 警告，请勿用卸载模块作为恢复手段。两版 RAM 诊断内核成功时均收到并匹配 SLIMbus 应答。7.4.0 的受控失败轮次未在 QRTR 收包点观察到该应答，根因仍待定位。7.3.7 的历史日志也记录过同样的超时。
 - **有声卡但静音。** 曾在两个 ADC 已上电、PCM 为 RUNNING 时录得双路全零。用已知声源录音，执行 `ffmpeg -hide_banner -i /tmp/raphael-mics.wav -af astats -f null -` 检查左右声道峰值。两路均为 `-inf` 时保留该轮录音、混音控件和内核日志。
 
 7.3.7 保留版在冷启动前后各录满 5 秒，控件均复原。第一路在两个时段分别拾到 750 和 1250 Hz，两次录音都没有削波。第二路的最大峰值出现在录音起点。另在手选 Debian 后按第一路确定的发声时段分析，第二路的两次 750 Hz 幅度为 4.65、4.38（静音段中位数 0.4），两次 1250 Hz 为 1.6、1.1（静音段 0.2）。第二路也有同步响应，电平较弱。

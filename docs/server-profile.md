@@ -2,7 +2,7 @@
 
 ## 亮屏时间与待机功耗
 
-**缩短亮屏时间。** 安装本仓库新版按键程序后，两机默认亮屏 15 秒。cmi 按住电源键约 3 秒后松手关机，raphael 的长按阈值为 5 秒。对偶尔查看控制台的服务器，可以在对应的 `cmi-screen.service` 或 `raphael-screen.service` 上执行 `systemctl edit 服务名`，添加以下配置，再重启该服务。数值为 1–300 秒；删除这一行并重载、重启服务即可恢复默认。已持续黑屏的设备不会因缩短超时进一步节电。
+两机默认亮屏 15 秒。调整[按键与显示](phone-interaction-spec.md)超时时，用 `systemctl edit` 编辑 `cmi-screen.service` 或 `raphael-screen.service`，加入以下配置并重启对应服务。有效范围为 1–300 秒，删除配置并重载、重启服务可恢复默认值。
 
 ```ini
 [Service]

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 
 / {
+    restart@c264000 {
+        compatible = "qcom,pshold";
+        reg = <0 0x0c264000 0 4>, <0 0x01fd3000 0 4>;
+        reg-names = "pshold-base", "tcsr-boot-misc-detect";
+    };
     chosen {
         #address-cells = <2>;
         #size-cells = <2>;

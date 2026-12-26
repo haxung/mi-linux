@@ -2,7 +2,7 @@
 
 ## 开始前要满足什么条件
 
-记录手机原来的型号、销售地区和系统版本。只操作自己拥有或获授权维护、Bootloader 已解锁、能进入物理 Fastboot 的设备。用可传数据的线直连电脑，保证充足电量，断开其他待刷设备。确认离机备份可读，并在覆盖 userdata 前把匹配的原厂线刷包完整下载、解压。cmi 首刷需要国行 J2 和对应面板；raphael 的 Debian 板级包供已有 Debian 根盘的设备升级，从原厂首装仍待验证。
+记录手机原来的型号、销售地区和系统版本。只操作自己拥有或获授权维护、Bootloader 已解锁、能进入物理 Fastboot 的设备。用可传数据的线直连电脑，保证充足电量，断开其他待刷设备。确认离机备份可读，并在覆盖 userdata 前准备并解压匹配的完整原厂线刷包。cmi 首刷需要国行 J2 和对应面板；raphael 的 Debian 板级包供已有 Debian 根盘的设备升级，从原厂首装仍待验证。
 
 ## 按任务准备工具
 
@@ -24,7 +24,9 @@
 | cmi 国行 · OS1.0.9.0.TJACNXM | [小米 CDN 下载 · cmi 中国版 TGZ](https://cdnorg.d.miui.com/OS1.0.9.0.TJACNXM/cmi_images_OS1.0.9.0.TJACNXM_20250821.0000.00_13.0_cn_071b4e417d.tgz) |
 | raphael EEA · V12.5.1.0.RFKEUXM | [小米 CDN 下载 · raphael 欧洲版 TGZ](https://cdnorg.d.miui.com/V12.5.1.0.RFKEUXM/raphael_eea_global_images_V12.5.1.0.RFKEUXM_20210626.0000.00_11.0_eea_8ee14b40c4.tgz) |
 
-下载完整的 Fastboot TGZ，执行 `gzip -t "$ROM_TGZ"` 检查传输完整性，再用 `tar -tzf "$ROM_TGZ"` 检查目录。发布方提供摘要时一并核验。解压后应能找到线刷脚本和 images/。OTA、recovery ZIP、本项目 Linux 升级包各有用途，均不能作为 Mi Flash 的完整 ROM 目录。
+工作站已有原厂包时，可优先检查 `~/downloads/`。本机缓存的 cmi 国行和 raphael EEA 原厂包可在该目录运行 `sha256sum -c xiaomi-fastboot-roms.sha256` 核对。
+
+准备好完整的 Fastboot TGZ 后，执行 `gzip -t "$ROM_TGZ"` 检查传输完整性，再用 `tar -tzf "$ROM_TGZ"` 检查目录。发布方提供摘要时一并核验。解压后应能找到线刷脚本和 images/。OTA、recovery ZIP、本项目 Linux 升级包各有用途，均不能作为 Mi Flash 的完整 ROM 目录。
 
 ## 刷写失败后怎样恢复
 

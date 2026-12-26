@@ -84,7 +84,7 @@ bt_audio wpctl status -n
 
 当时的维护机使用独立的扬声器模块树。维护这种布局时，将缺少的签名模块装到该树的 `updates/` 并用 `depmod -b /usr/lib/modules/cmi-speakers-$(uname -r) "$(uname -r)"` 更新依赖。将[麦克风加载与路由脚本](microphone)安装为 `/usr/local/libexec/cmi-microphone`（0755），将[服务配置](cmi-speakers-microphone.conf)安装为 `/etc/systemd/system/cmi-speakers.service.d/50-microphone.conf`，执行 `systemctl daemon-reload`。原有扬声器服务在声卡注册前加载录音驱动，注册后设置采集路由。脚本按设备树中的录音后端判断是否启用；第二版首次启动时，Fedora 通用 modprobe 配置使 `snd_pcm` 依赖加载失败。麦克风和扬声器加载程序需使用同一个专用 modprobe 配置目录。修正后，用同一份第二版镜像再次从 Fastboot 临时启动 Fedora。声卡、开关机提示音、电源插拔音和音量键服务均在开机 10 秒内自行就绪，重启计数均为 0。沿用开机自动设置的路由复测，两路板载麦克风都按顺序拾取到两轮 750 Hz、1250 Hz 短音，均未削波。随后在同一台 J2 上将通过验证的双麦镜像写为默认 boot，按镜像长度读回 boot，SHA-256 与实测候选一致。普通重启后 U-Boot 自动进入 Fedora 7.3.7，两个 SoundWire 端点均为 Attached，播放与采集 PCM 均已注册，四个服务均自动就绪。该版拔线关机、随后由电源键开机并自动进入 Fedora 的实测见下文。
 
-Fedora J2 按键关机：在系统启动后，按住电源键约 3 秒就松手。旧版的软件阈值为 5 秒。双麦版 Fedora 的两次意外重启后，最近一次 PMIC 关断原因寄存器记录了电源键长按；原先的 5–6 秒操作与硬件复位窗口过于接近。当前[按键程序](cmi-screen.c)将松键关机阈值提前到 2 秒并记录实际按压时长。Fedora 实机复测三次，松键后 systemd 均进入关机流程。最近一次 PMIC 记录为系统控制关断（PS_HOLD，POFF_REASON1 为 0x02），随后由外部供电信号上电（CBL，PON_REASON1 为 0x40）。这轮 USB 全程连接。随后拔线对照中，按下和松开电源键时均记录到 usb_present=0，按住 3.889 秒后 systemd 请求关机，现场确认关机正常。之后 PMIC 记录电源键上电（PON_REASON1 为 0x80），设备自动进入 Fedora。外部供电唤醒设置保持原值。本次正常关机时，关机画面服务仍报告失败，Tux 显示待单独排查。
+**J2 电源键。** 旧程序长按 5–6 秒接近 PMIC 硬件复位窗口。当前[按键程序](cmi-screen.c)在约 3 秒时显示 `Release POWER to shut down`，松手关机。早期 USB 全程连接的测试中，PMIC 记录 PS_HOLD 关断（`POFF_REASON1=0x02`）后由 CBL 唤醒（`PON_REASON1=0x40`）。拔线对照中长按 3.889 秒后正常关机，随后由电源键开机（`PON_REASON1=0x80`）。[当前版验收](README.md#当前保留版)
 
 ### J2 的 SPMI 与霍尔输入
 

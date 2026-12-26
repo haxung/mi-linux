@@ -83,7 +83,7 @@ BOOT_SHA256=$(sha256sum "$BOOT_IMAGE" | cut -d' ' -f1)
        -xpf "$OUT/fedora-root.tar" -C "$FEDORA_ROOT"
    ```
 
-2. 在工作站生成板级文件。脚本使用上一步的签名模块和 Tux 素材，交叉编译按键程序并生成提示音。目标 Fedora 需安装 `alsa-ucm`，生成器会补入 J2 板载扬声器与双麦的 HiFi 配置。编译器默认 `aarch64-linux-gnu-gcc`，可用 `CC` 指定可执行文件。将 `LAYOUT` 指向独立的新目录，在支持文件能力、ACL 与 SELinux 扩展属性的文件系统上以 root 复制 Fedora 和板级文件：
+2. 在工作站生成板级文件。脚本使用上一步的签名模块和 Tux 素材，交叉编译按键程序并生成提示音。目标 Fedora 需安装 `alsa-ucm`，生成器会补入 J2 板载扬声器与双麦的 HiFi 配置。关机提示与 U-Boot 首屏共用 JetBrains Mono 24×48 点阵。编译器默认 `aarch64-linux-gnu-gcc`，可用 `CC` 指定可执行文件。将 `LAYOUT` 指向独立的新目录，在支持文件能力、ACL 与 SELinux 扩展属性的文件系统上以 root 复制 Fedora 和板级文件：
 
    ```sh
    cmi/make-fedora-overlay "$MODULE_DIR" "$OUT/uboot" "$MODEM_FW" "$VENDOR_FW" "$OUT/overlay"
@@ -177,6 +177,8 @@ modinfo -F sig_key "$MODULE"
 
 在原厂 Fastboot 核对机型，将本次枚举得到的序列号导出为 `ANDROID_SERIAL`。对上文生成并核对的最终镜像运行 `scripts/cmi-fastboot trial "$BOOT_IMAGE" "$BOOT_SHA256"`。实测 Fedora 根、USB 登录、无线网关和外设后，才用同一文件与摘要运行 install 模式。写后按镜像长度读回 boot 核对，再分别普通重启和拔线冷启动。失联时先从 recovery 核对根卷及子目录，恢复旧 boot 和它配套的模块，包括原服务使用的任何专用模块树。
 
+新版 U-Boot 的 `Shutdown` 通过 Qualcomm PS_HOLD 请求关机。若命令返回，屏幕会显示 `Shutdown failed` 并回到菜单。一次带 `Shutdown test` 标记、直接进入菜单的 RAM 验证中，实屏确认正常关机，随后开机进入 Fedora 7.4.0。正式候选随后从 RAM 试启动，常规菜单的 `Shutdown` 也通过拔线实屏验收，屏幕正常熄灭并保持黑屏。写入后，持机人已确认拔线冷启动正常，USB SSH 核对了新启动轮次和 `cmi.entry=auto`。关机后插线唤醒仍待单独验收。
+
 ## 无线和服务器软件
 
 按[服务器无线配置](../docs/server-profile.md#长期无线连接)设置 Wi-Fi 省电和自动重连。Fedora 根盘的软件取舍、七包卸载事务、PackageKit 缓存清理和实机复核见[cmi Fedora 软件审查](fedora.md#cmi-fedora-软件审查)。
@@ -196,7 +198,7 @@ modinfo -F sig_key "$MODULE"
 
 **当前安装状态。** 维护机继续使用精简后的原 Fedora 根目录，已安装的 RPM 清单与 slim-r1 一致。另建的 slim-r1 根盘已通过离线校验，尚未写入手机或从该根盘冷启动。
 
-**默认 boot。** 音量减菜单显示 `Fedora Server 7.4.0` 和 `Fedora Server 7.3.7`，倒计时自动启动 7.4.0。更新首屏标志后，从 boot 分区按镜像长度读回 126,590,976 字节，SHA-256 为 `725df91a52eabcf861f841fccd0047376609e66760eea24155800a9af48e7869`。新版通过普通重启及拔线冷启动，确认原 Fedora 子目录挂载、USB SSH 可用、Wi-Fi 网关 3/3 可达。
+**默认 boot。** 音量减菜单显示 `Fedora Server 7.4.0` 和 `Fedora Server 7.3.7`，倒计时自动启动 7.4.0。安装含 PS_HOLD 关机修复的 U-Boot 后，从 boot 分区按镜像长度读回 126,595,072 字节，SHA-256 为 `905942f77793e92b9445d2af9993fc4a36ae0b35fa481a7ebfff1f07f863d222`。写后普通重启已确认默认进入 7.4.0、Fedora 子目录挂载及屏幕服务运行。冷启动后无失败的 systemd 单元，USB SSH 可用，无线网关 3/3 可达。两轮实机日志均记录了长按提示、松手后关机和 Tux 服务成功。冷启动记录到四条 WCD938x 耳机阻抗检测告警，板载声卡仍已注册。
 
 **根盘模块。** 蓝牙应答修复通过更新签名的 `hci_uart.ko` 生效。三轮普通重启均核对了加载模块的 GNU build ID，为 `866e848ef6969090804aa6f4e5effe7dd5d57391`。音频模块包中，`soundwire_qcom` 的 build ID 为 `b9de2315d3d398a9a277e90f3faf85eda99bc54b`，含耳机状态只读修正的 `snd_soc_wcd938x` 为 `621aeee1c36b0ab62fe2a676deb31bf2568fa41a`。[蓝牙模块校验](fedora.md#qca6390-串口变速与命令应答) · [耳机检测模块校验](fedora.md#j2-耳机检测控件的状态恢复)
 
@@ -211,12 +213,12 @@ modinfo -F sig_key "$MODULE"
 
 ### 已知问题与验收边界
 
-**优先验收当前默认版的拔线冷启动。** 拔掉 USB，按住电源键约 3 秒后松手，现场确认关机画面和关机状态。用电源键开机，确认自动进入 Fedora，再接回 USB 核对新的启动 ID、蓝牙模块 build ID、Wi-Fi 网关和蓝牙上电状态。已有拔线冷启动记录来自较早的双麦版。
+**冷启动复测。** 按[两机验收步骤](../docs/phone-interaction-spec.md#实机验收)拔线关机，开机后核对启动 ID、蓝牙模块 build ID、Wi-Fi 网关和蓝牙上电状态。
 
 - **延迟探测的 10 项设备。** 三轮重启中活动 SPMI 控制器均已绑定，剩余项目包括六个 GPIO 稳压器、显示和触摸供电、`regulator-dbb1` 与 `smp2p-npu`。下一步逐个核对依赖与使用方，确定哪些外设受影响。[设备树与节点清单](fedora.md#j2-的-spmi-与霍尔输入)
 - **SoundWire 首次录音告警仍可复现。** 单独启用 ADC1 或 ADC4，TX 控制器均报告 `SWR read enable valid mismatch`（`0x200`）。端口号、字长和通道映射已修正；连续采集通过，告警的硬件原因仍未确定。[逐端口验证](fedora.md#j2-双麦录音的端口与通道修正)
 - **PSCI 模式切换仍被固件拒绝。** 启动时请求平台协调（PC）模式返回 `-3 / DENIED`。八核可进入已登记的空闲状态，整机仅列出 `s2idle`。集群是否进入更深状态、拔线待机功耗和固件拒绝原因均未证实。
-- **关机画面与插线唤醒。** 关机 Tux 曾出现显示服务失败，最终组合仍缺少关机实屏确认。USB 全程接入时曾在系统正常关断后被外部供电信号 CBL 再次唤醒。拔线、按住电源键约 3 秒后松手关机已有实测，外部供电唤醒保持原设置。
+- **关机画面与插线唤醒。** 关机 Tux 服务已正常退出，仍需单独确认画面。USB 全程接入时曾由 CBL 再次唤醒，完全关机后插线启动待测。
 - **实体外设。** 用磁铁靠近、移开验证霍尔开关的 `SW_LID` 上报；用蓝牙耳机复测 AAC 播放与 HFP/mSBC 麦克风；用有线耳机检查插拔后的阻抗、类型与实体按键。
 - **长期与专项验证。** 当前组合还缺少编译与归档并发长测。早期候选在该负载下曾出现 RCU 停滞或意外重启。Vulkan、受控高温降频、整机深度休眠及 80% 停充、50% 恢复的完整循环也待实测。
 

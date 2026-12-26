@@ -2,6 +2,17 @@
 # SPDX-License-Identifier: MIT
 set -eu
 [ "$(uname -r)" = 7.4.0-raphael-r2 ] || exit 0
+# Stopping ADSP with a live codec can block WCD934x removal in runtime resume.
+if [ -d /proc/asound/Raphael ] || [ ! -r /sys/bus/slimbus/devices ]; then
+    echo 'Skipping early ADSP stop: Raphael present or SLIMbus unavailable'
+    exit 0
+fi
+for device in /sys/bus/slimbus/devices/*; do
+    if [ -e "$device" ] || [ -L "$device" ]; then
+        echo 'Skipping early ADSP stop: SLIMbus device present'
+        exit 0
+    fi
+done
 for dsp in /sys/class/remoteproc/remoteproc*; do
     [ -r "$dsp/name" ] && [ "$(cat "$dsp/name")" = adsp ] || continue
     [ "$(basename "$(readlink -f "$dsp/device")")" = 17300000.remoteproc ] || continue

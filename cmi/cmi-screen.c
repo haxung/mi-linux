@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-/* One physical switch, one DSI framebuffer. The caller supervises hotplug. */
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -8,6 +7,7 @@
 #include <linux/tiocl.h>
 #include <poll.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +15,9 @@
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
+
+#define VIDEO_FONT_SIZE(count, width, height) ((count) * (width) * (height) / 8)
+#include "font.h"
 
 static int open_key(void)
 {
@@ -74,6 +77,46 @@ static int open_panel_status(void)
 	return fd;
 }
 
+static int show_shutdown_hint(int fb)
+{
+	static const char hint[] = "Release POWER to shut down";
+	enum { CELL = 24, HEIGHT = 48, ROW_BYTES = CELL / 8,
+	       COUNT = sizeof(hint) - 1, WIDTH = (COUNT + 2) * CELL };
+	struct fb_var_screeninfo var;
+	struct fb_fix_screeninfo fix;
+	uint32_t line[WIDTH];
+	if (ioctl(fb, FBIOGET_VSCREENINFO, &var) < 0 ||
+	    ioctl(fb, FBIOGET_FSCREENINFO, &fix) < 0)
+		return -1;
+	if (var.bits_per_pixel != 32 || var.xres < WIDTH || var.yres < HEIGHT ||
+	    (uint64_t)(var.xoffset + var.xres) * sizeof(line[0]) > fix.line_length) {
+		errno = EINVAL;
+		return -1;
+	}
+
+	off_t pos = (off_t)(var.yoffset + (var.yres - HEIGHT) / 2) * fix.line_length +
+		(off_t)(var.xoffset + (var.xres - WIDTH) / 2) * sizeof(line[0]);
+	for (unsigned y = 0; y < HEIGHT; y++, pos += fix.line_length) {
+		memset(line, 0, sizeof(line));
+		for (unsigned cell = 0; cell < COUNT; cell++) {
+			unsigned glyph = (unsigned char)hint[cell];
+			const unsigned char *row =
+				video_fontdata_24x48 + (glyph * HEIGHT + y) * ROW_BYTES;
+			for (unsigned x = 0; x < CELL; x++) {
+				if (row[x / 8] & (0x80u >> (x % 8)))
+					line[(cell + 1) * CELL + x] = UINT32_MAX;
+			}
+		}
+		ssize_t written = pwrite(fb, line, sizeof(line), pos);
+		if (written != sizeof(line)) {
+			if (written >= 0)
+				errno = EIO;
+			return -1;
+		}
+	}
+	return 0;
+}
+
 int main(void)
 {
 	long timeout_ms = 15000;
@@ -99,9 +142,11 @@ int main(void)
 		{.fd = open_key(), .events = POLLIN},
 		{.fd = drm, .events = POLLIN},
 	};
-	/* Count the initial display window from boot, including driver probe time. */
 	int clock_id = CLOCK_MONOTONIC;
+	/* Stay below the PMIC reset threshold. */
+	const long long hold_ms = 3000;
 	long long pressed = -1;
+	bool shutdown_ready = false;
 	long long deadline = now_ms() < timeout_ms ? timeout_ms : 0;
 	long long panel_check = 0;
 	if (fb < 0 || vt < 0 || inputs[0].fd < 0) {
@@ -114,6 +159,9 @@ int main(void)
 		return 1;
 	for (;;) {
 		long long next = deadline ? deadline : panel_check;
+		if (pressed >= 0 && !shutdown_ready &&
+		    (!next || pressed + hold_ms < next))
+			next = pressed + hold_ms;
 		long long remain = next - now_ms();
 		int timeout = !next ? -1 : remain > 0 ? (int)remain : 0;
 		int ready = poll(inputs, 2, timeout);
@@ -128,7 +176,7 @@ int main(void)
 			char events[4096];
 			if (read(drm, events, sizeof(events)) < 0 && errno != EAGAIN)
 				return 1;
-			if (!deadline && !panel_check)
+			if (!shutdown_ready && !deadline && !panel_check)
 				panel_check = now + 250;
 		}
 		if (panel_check && now >= panel_check) {
@@ -152,16 +200,25 @@ int main(void)
 				pressed = now;
 			release = e.value == 0 && pressed >= 0;
 		}
-		/* Leave room before the J2 PMIC long-press reset and wait for key-up. */
-		if (release && now - pressed >= 2000) {
+		if (release && now - pressed >= hold_ms) {
 			fprintf(stderr, "power key released after %lld ms: requesting poweroff\n",
 				now - pressed);
 			execl("/usr/bin/systemctl", "systemctl", "--no-block", "poweroff", (char *)NULL);
 			perror("systemctl");
 			return 1;
 		}
+		if (!release && pressed >= 0 && !shutdown_ready && now - pressed >= hold_ms) {
+			shutdown_ready = true;
+			deadline = 0;
+			panel_check = 0;
+			if (set_screen(fb, vt, true) || show_shutdown_hint(fb) < 0)
+				perror("cmi shutdown hint");
+			else
+				fputs("cmi shutdown hint shown; waiting for release\n", stderr);
+		}
 		if (release) {
-			bool on = !deadline;
+			bool on = !deadline && !shutdown_ready;
+			shutdown_ready = false;
 			pressed = -1;
 			if (set_screen(fb, vt, on))
 				return 1;

@@ -19,19 +19,24 @@ def paint(fb, ppm):
     if any(length != 8 or reverse for _, length, reverse in channels):
         raise ValueError("expected 8-bit RGB channels")
     header, separator, rgb = ppm.partition(b"\n255\n")
-    if not separator or header.split() != [b"P6", b"432", b"528"] or len(rgb) != 432 * 528 * 3:
-        raise ValueError("expected the native-size 432x528 Tux")
-    if width < 432 or height < 528 or any(shift % 8 for shift, _, _ in channels):
+    fields = header.split()
+    if not separator or fields not in ([b"P6", b"432", b"528"], [b"P6", b"576", b"704"]):
+        raise ValueError("unexpected cmi Tux image size")
+    logo_width, logo_height = map(int, fields[1:])
+    if len(rgb) != logo_width * logo_height * 3:
+        raise ValueError("invalid cmi Tux pixel data")
+    if width < logo_width or height < logo_height or any(shift % 8 for shift, _, _ in channels):
         raise ValueError("unsupported framebuffer size or pixel format")
-    pixels = bytearray(432 * 528 * 4)
+    pixels = bytearray(logo_width * logo_height * 4)
     for channel, (shift, _, _) in enumerate(channels):
         pixels[shift // 8::4] = rgb[channel::3]
     frame = bytearray(stride * height)
-    left = 4 * (xoff + (width - 432) // 2)
-    top = (height - 528) // 2
-    for y in range(528):
+    left = 4 * (xoff + (width - logo_width) // 2)
+    top = (height - logo_height) // 2
+    row_bytes = logo_width * 4
+    for y in range(logo_height):
         start = (top + y) * stride + left
-        frame[start:start + 432 * 4] = pixels[y * 432 * 4:(y + 1) * 432 * 4]
+        frame[start:start + row_bytes] = pixels[y * row_bytes:(y + 1) * row_bytes]
     fb.seek(yoff * stride)
     fb.write(frame)
     fb.flush()

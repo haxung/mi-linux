@@ -1,8 +1,8 @@
 [Unit]
-Description=Stop Raphael ADSP before the modem
+Description=Stop Raphael ADSP before the modem when no audio devices are present
 ConditionKernelVersion=7.4.0-raphael-r2
 After=rmtfs.service
-Before=raphael-feedback.service
+Before=raphael-feedback.service alsa-restore.service alsa-state.service raphael-audio-recovery.service
 
 [Service]
 Type=oneshot
