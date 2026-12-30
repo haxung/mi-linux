@@ -32,10 +32,17 @@ drivers/soundwire/soundwire-bus.ko
 lib/crc/crc-ccitt.ko
 net/qrtr/qrtr-smd.ko
 net/sunrpc/sunrpc.ko
+sound/core/seq/snd-seq-midi-event.ko
+sound/core/seq/snd-seq-midi.ko
+sound/core/seq/snd-seq-ump-client.ko
+sound/core/seq/snd-seq.ko
 sound/core/snd-compress.ko
 sound/core/snd-pcm-dmaengine.ko
 sound/core/snd-pcm.ko
+sound/core/snd-rawmidi.ko
+sound/core/snd-seq-device.ko
 sound/core/snd-timer.ko
+sound/core/snd-ump.ko
 sound/core/snd.ko
 sound/soc/codecs/snd-soc-cs35l41-i2c.ko
 sound/soc/codecs/snd-soc-cs35l41-lib.ko
