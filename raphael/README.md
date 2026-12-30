@@ -2,7 +2,7 @@
 
 构建 U-Boot、首屏和控制台字体前，请安装 Pillow，执行 `export JETBRAINS_TTF="$TTF"`，其中 `TTF` 指向 JetBrains Mono v2.304 Regular 的绝对路径。部署关机画面前，在工作站运行 `scripts/raphael-boot-art font "$TTF" /tmp/menu-ascii-16x32.bin`，再把生成文件复制到手机的私有目录，在手机上将 `MENU_FONT` 设为该文件的绝对路径。
 
-Redmi K20 Pro 维护机运行 Debian 13.8，默认内核为 Linux `7.4.0-raphael-r2`。按住音量减打开 U-Boot 菜单，可选择 `Debian 7.4.0-raphael-r2` 或 `Debian 7.3.7-raphael-r1`。7.4.0 的 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试。默认入口写入后，普通重启核对了根盘、USB SSH 和 Wi-Fi，并按镜像长度读回 638,976 字节，SHA-256 为 `5ede7800f6066a72e67bb7f5670fca02946a1a5f9fa5d8a1a55c9d6c15b465f1`。板载声卡仍偶发缺失。[板载音频](#扬声器音量与板载双麦) · [操作前准备与原厂恢复](../docs/preparation-and-recovery.md)
+Redmi K20 Pro 维护机运行 Debian 13.8，默认内核为 Linux `7.4.0-raphael-r2`。按住音量减打开 U-Boot 菜单，可选择 `Debian 7.4.0-r2-sdam-rw` 或 `Debian 7.3.7-raphael-r1`。默认入口已启用[原生 RTC 修复](#740-r2-原生-rtc-修复)。此前的 7.4.0 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试。维护机已启用 Q6 音频补丁。[板载音频](#扬声器音量与板载双麦) · [操作前准备与原厂恢复](../docs/preparation-and-recovery.md)
 
 ## 待办与验收
 
@@ -12,12 +12,13 @@ Redmi K20 Pro 维护机运行 Debian 13.8，默认内核为 Linux `7.4.0-raphael
 | 部分可用 | Sensor Core 已注册，固件写入 `temp.json` 仍被拒绝。 | 验证传感器能否持续输出随动作变化的读数，记录写请求对采样的影响。[传感器注册表](#传感器注册表) |
 | 待实机验收 | 电池 40% / 80% 限充循环。 | 已有 18 次在 80% 请求暂停 USB 输入的日志，另有 6 次在同一服务运行期间先暂停、后恢复；恢复日志未记录电量。需连续记录上下阈值、电池净电流和充电状态。 |
 | 待部署验收 | 原厂 Android 首装 Debian。 | 首装验证根盘、initrd、首次登录和恢复。 |
-| 已复现 | 7.4.0 偶发声卡注册超时，自动重启 ADSP 有时能恢复。 | 核对超时轮次的 SLIMbus 应答与恢复服务结果。[板载音频](#扬声器音量与板载双麦) |
+| 拔线冷启动通过 | 7.4.0 默认入口已启用原生 RTC 偏移读写。 | 后续更换 initrd 时复核 [SDAM 长度和离线时间](#740-r2-原生-rtc-修复)。 |
+| 冷启动通过 | 跳过 Q6 版本查询后首次启动即注册声卡。 | 更换 boot 或 initrd 后复核[补丁参数、播放和录音](#扬声器音量与板载双麦)。 |
 | 已调整 | 7.4.0 关机时先保存 ALSA 状态，有声卡或 SLIMbus 设备时跳过提前停止 ADSP。 | 拔线关机时核对 Tux 到黑屏的时间。[关机采集脚本](observe-shutdown) |
 
 SIM 蜂窝数据按当前范围跳过。
 
-7.4.0 已通过拔线冷启动，重连后核对了内核和关机服务。此次缺卡，未留存对应的关机日志。旧版 `7.3.7-raphael-r1` 冷启动还验证了 USB SSH、子目录根挂载、KASLR、四个远程处理器、无线网关和 [Vulkan](check-vulkan) 四帧输出。
+旧版 `7.3.7-raphael-r1` 冷启动还验证了 USB SSH、子目录根挂载、KASLR、四个远程处理器、无线网关和 [Vulkan](check-vulkan) 四帧输出。
 
 ## Debian 启动布局与内核包
 
@@ -26,7 +27,7 @@ SIM 蜂窝数据按当前范围跳过。
 | 位置 | 当前布局及回退所需文件 |
 |---|---|
 | `boot` | Android boot v0 封装的 U-Boot，默认启动 7.4.0，菜单可选 7.3.7。工作站另有升级前的完整 128 MiB 分区备份。 |
-| `vendor` | 7.4.0 使用 `/linux-7.4.0/` 下的 `linux.efi`、`raphael.dtb` 和 `initrd.img`。7.3.7 使用 `/trial737/drmva01.efi`、`/trial737/venus01.dtb` 和 `/debian13trial/initrd.img`。 |
+| `vendor` | 7.4.0 使用 `/linux-7.4.0/linux.efi`、`/linux-7.4.0/raphael.dtb` 和 `/sdam74rw/initrd.img`。保留旧 boot 引用的 `/linux-7.4.0/initrd.img` 用于回退。7.3.7 使用 `/trial737/drmva01.efi`、`/trial737/venus01.dtb` 和 `/debian13trial/initrd.img`。 |
 | `userdata` | 根为 `/var/lib/raphael-debian-trial/root`，内含板级固件、服务及 `/lib/modules/` 下的 `7.4.0-raphael-r2`、`7.3.7-raphael-r1`。U-Boot 按 GPT 分区名找到 userdata 并传递该卷的 UUID，initrd 根据 `boot=raphaeltrial` 切根。 |
 
 从仓库根目录使用全新的 Linux v7.3.7 源树和输出目录构建：
@@ -150,6 +151,57 @@ RAPHAEL_FALLBACK_INITRD_FILE="$PREVIOUS_INITRD" \
 ```
 
 按[临时直启流程](#自建-u-boot-临时直启-debian)校验镜像，从 RAM 分别试两个入口，并核对原有板级功能。
+
+## 7.4.0 r2 原生 RTC 修复
+
+**默认入口已切换到读写修复版 initrd。** 与旧入口共用 EFI、板级 DTB 和 `uname -r`。区分时看实际 SDAM 长度、RTC 注册日志和运行树中的 NVMEM 引用。
+
+`qcom-spmi-sdam.c` 从 0x40 开始检查 128 字节的窗口，设备树的地址相对外设基址。7.4 的 NVMEM 核心先用提供者上报的长度 128 检查，导致 [0xbc, 0xc0) 被拒绝。[窗口补丁](sdam-window.patch)向核心报告窗口的结束位置，最多到寄存器空间末尾。此机上报 192，实际窗口仍为 [0x40, 0xc0)。保留驱动的地址、长度和只读寄存器检查，未改 NVMEM 核心、原偏移地址或 PMIC 时钟写权限。
+
+### 重建试验镜像
+
+需要与维护机匹配的 Linux 7.4.0 r2 板级源码和构建目录的独立副本（含 `.config`、`vmlinux.o` 和已准备的构建工具），以及原 vendor 的 `/linux-7.4.0/initrd.img` 离机副本。仓库内 7.3.7 补丁不能替代这些输入。使用 LLVM 19.1.7 无后缀工具、GNU make、patch、initramfs-tools-core、cpio 和 zstd。[构建脚本](../scripts/build-raphael-sdam-initrd)先比对原始模块，临时修改独立源树，重编同名模块，加入早期加载清单，再解包检查。脚本会更新构建目录，不要将其中的模块直接安装到根盘。
+
+先用 `ro` 加上[禁写补丁](sdam-readonly.patch)，确认原单元的值与实测偏移吻合。只有在确认允许写回后才单独以 `rw` 重跑，使用新的输出目录。U-Boot 源码归档及依赖见[直启流程](#自建-u-boot-临时直启-debian)。
+
+```sh
+set -e
+mode=ro
+out=$(mktemp -d)
+scripts/build-raphael-sdam-initrd "$mode" "$R2_SOURCE" "$R2_BUILD" "$R2_INITRD" "$out/pack"
+RAPHAEL_KERNEL_RELEASE="7.4.0-r2-sdam-$mode" \
+RAPHAEL_KERNEL_FILE=/linux-7.4.0/linux.efi \
+RAPHAEL_DTB_FILE=/linux-7.4.0/raphael.dtb \
+RAPHAEL_INITRD_FILE="/sdam74$mode/initrd.img" \
+RAPHAEL_FALLBACK_KERNEL_RELEASE=7.3.7-raphael-r1 \
+RAPHAEL_FALLBACK_KERNEL_FILE=/trial737/drmva01.efi \
+RAPHAEL_FALLBACK_DTB_FILE=/trial737/venus01.dtb \
+RAPHAEL_FALLBACK_INITRD_FILE=/debian13trial/initrd.img \
+    scripts/build-raphael-uboot "$UBOOT_ARCHIVE" "$out/uboot"
+(cd "$out/pack" && sha256sum -c SHA256SUMS)
+(cd "$out/uboot" && sha256sum -c SHA256SUMS)
+```
+
+离机备份并核对现有入口。获准部署后只把 `$out/pack/sdam74$mode/initrd.img` 放入 vendor 对应的新目录，卸载重挂后读回核对摘要。按直启流程使用 `scripts/raphael-fastboot trial` 启动该次构建的 U-Boot。保留原版本目录，普通重启回到默认入口。回到旧入口不会撤销已经保存的 RTC 偏移。不要用此试验替换其他版本的内核包。
+
+### 原生读写验收
+
+在手机上用以下命令核对提供者和单元。若编号不同，先按 `of_node` 找到 PM8150 的 `sdam@b100`。读取单元即可，不直接写入 sysfs。根盘补偿服务在设备树有 `nvmem-cells` 时跳过。
+
+```sh
+d=/sys/bus/nvmem/devices/spmi_sdam1
+readlink -f "$d/of_node"
+stat -c '%a %s' "$d/nvmem"
+od -An -tu4 "$d/cells/rtc-offset@bc,0"
+cat /sys/class/rtc/rtc0/since_epoch
+date +%s
+journalctl -b -k -o short-monotonic | grep rtc-pm8xxx
+chronyc tracking
+```
+
+维护机先从 RAM 验证只读和读写两版，分别上报 `444 192` 和 `644 192`。Chrony 校时后，小于 30 秒的偏移变化可能延迟写回。再次从 RAM 启动读写版，确认单元已更新、联网前 RTC 恢复 UTC。写入 boot 后普通重启和拔线冷启动均保留偏移。
+
+以上流程只重建 RTC 修复。维护机后来在 boot 中加入[音频补丁](#扬声器音量与板载双麦)，沿用原读写版 initrd。
 
 ## 自建 U-Boot 临时直启 Debian
 
@@ -306,16 +358,29 @@ amixer -c Raphael sget 'Raphael Speaker'
 
 实测实体音量减将扬声器控件从 20 降至 18，重启后仍为 18。板载双麦使用原厂 `handset-mic` 的 ADC3、ADC1，经 SLIMbus TX0/TX1 录制 48 kHz 双声道。三次普通启动均录满 5 秒，两路均拾到 750/1250 Hz 测试音，无削波，测试后混音控件已还原。
 
-- **无声卡。** 查看 `/proc/asound/cards`、`/sys/kernel/debug/devices_deferred` 和 `journalctl -b -u raphael-audio-recovery`。[开机恢复服务](raphael-audio-recovery.service)每 3 秒检查一次，最多等待约 90 秒。缺卡且本轮 ADSP GLINK 请求超时时，满足以下任一条件才[重启 ADSP](recover-audio)。
-  - SLIMbus QMI 选择实例失败，返回 `-110`。
-  - ADSP 子系统事件应答超时，且声卡延迟探测报 `SLIM Capture 1: codec dai not found`。7.4.0 冷启动实测此时 SLIMbus 控制器已绑定，总线上没有设备。手动重启 ADSP 后播放和录音节点出现，开机音播放命令成功。
+**7.4.0 r2 启动缺卡。** 故障轮次中，ADSP 未消费队列的首条命令是 Q6 框架版本查询，SLIMbus 实例选择和 APR 接收缓冲区通告排在后面。[Q6 补丁](q6core-skip-version.patch)仅在 raphael 跳过可选的版本查询，保留 ADSP 就绪检查。用独立的 7.4.0 r2 板级源码和构建目录编译：
 
-  每次开机最多自动重启一次 ADSP。重启后最多等约 20 秒检查播放和录音设备。离线等待 3 秒再启动的对照试验有成功也有失败，未保留该延时。7.4.0 上在 QMI 失败后卸载 `slim_qcom_ngd_ctrl` 曾触发 `slim_unregister_controller` 的 `ida_free` 警告，请勿用卸载模块作为恢复手段。两版 RAM 诊断内核成功时均收到并匹配 SLIMbus 应答。7.4.0 的受控失败轮次未在 QRTR 收包点观察到该应答，根因仍待定位。7.3.7 的历史日志也记录过同样的超时。
+```sh
+patch -d "$R2_SOURCE" -p1 < raphael/q6core-skip-version.patch
+mod=sound/soc/qcom/qdsp6/q6core.ko
+make -C "$R2_SOURCE" O="$R2_BUILD" ARCH=arm64 LLVM=1 LOCALVERSION= "$mod"
+llvm-strip --strip-debug -o "$R2_BUILD/q6core.ko" "$R2_BUILD/$mod"
+```
+
+维护机的定制 U-Boot 仅在加载 `/sdam74rw/initrd.img`（30,771,630 字节）时向内存追加 CPIO，在 init-top 启动 udev 前加载该模块。通用 U-Boot 脚本不含此扩展。更新 boot 或 initrd 时需保留提前加载步骤，并在 RAM 试启动后检查：
+
+```sh
+cat /sys/module/q6core/parameters/skip_version
+cat /proc/asound/cards /proc/asound/pcm
+journalctl -b -k -o short-monotonic | grep -Ei 'adsp is now up|slim controller|wcd934x chip|qmi txn|intent request'
+journalctl -b -u raphael-audio-recovery
+```
+
+四轮交替 RAM 测试均提前加载同一模块。保留查询（`N`）两轮均缺卡，跳过查询（`Y`）两轮均首次注册成功。写入默认 boot 后普通重启和一次冷启动均通过，冷启动时 3.75 秒识别 WCD934x，出现两组双向 PCM，未重启 ADSP。该对照尚未区分查询本身与等待时间的影响。录音质量需另测。
+
+[恢复服务](raphael-audio-recovery.service)在缺卡且 GLINK 超时时检查 SLIMbus QMI `-110` 或 ADSP 事件超时伴随 codec DAI 缺失，每轮开机最多[重启一次 ADSP](recover-audio)。不要卸载失败的 `slim_qcom_ngd_ctrl`，曾触发 `ida_free` 警告。
+
 - **有声卡但静音。** 曾在两个 ADC 已上电、PCM 为 RUNNING 时录得双路全零。用已知声源录音，执行 `ffmpeg -hide_banner -i /tmp/raphael-mics.wav -af astats -f null -` 检查左右声道峰值。两路均为 `-inf` 时保留该轮录音、混音控件和内核日志。
-
-7.3.7 保留版在冷启动前后各录满 5 秒，控件均复原。第一路在两个时段分别拾到 750 和 1250 Hz，两次录音都没有削波。第二路的最大峰值出现在录音起点。另在手选 Debian 后按第一路确定的发声时段分析，第二路的两次 750 Hz 幅度为 4.65、4.38（静音段中位数 0.4），两次 1250 Hz 为 1.6、1.1（静音段 0.2）。第二路也有同步响应，电平较弱。
-
-维护机仍使用 Debian 板级固件。与同机型 EEA 线刷包比对，15 个 ADSP 分段中有 12 个不同，modem 的 MDT 也不同。
 
 ### 无桌面蓝牙音频
 

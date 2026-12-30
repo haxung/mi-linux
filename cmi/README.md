@@ -1,6 +1,6 @@
 # 小米 10 Pro（cmi J2）上的 Fedora Server
 
-国行 J2 维护机当前从 Android boot v2 启动 U-Boot 和 Linux 7.4.0，进入 Fedora Server 45 文本控制台，可通过 USB SSH 和 Wi-Fi 管理。[实机功能与已知问题](#当前保留版)
+国行 J2 维护机当前从 Android boot v2 启动 U-Boot 和 Linux 7.4.0 #3 IPsec 修复版，进入 Fedora Server 45 文本控制台，可通过 USB SSH 和 Wi-Fi 管理。[实机功能与已知问题](#当前保留版)
 
 - 已取得**同机恢复包**：从[校验恢复包与设置管理员](use-image.md)开始。
 - 只有源码、准备首装：先备份 boot 和 userdata，备好[工作站工具和原厂恢复包](../docs/preparation-and-recovery.md)，再按下文准备镜像。公开仓库尚无通用 Fedora 刷机包，完整源码首刷待验。
@@ -219,21 +219,15 @@ modinfo -F sig_key "$MODULE"
 
 ## 当前保留版
 
-**小米 10 Pro 国行 J2 · Fedora Server 45 aarch64 · Linux 7.4.0 · Adreno 650**。默认启动进入 Fedora 文本控制台。以下硬件功能记录沿用 7.3.7 的验收，7.4.0 的复测范围见默认 boot 段。完整恢复镜像绑定本机根卷，仅供同机维护。
+**小米 10 Pro 国行 J2 · Fedora Server 45 aarch64 · Linux 7.4.0 #3 IPsec 修复版 · Adreno 650**。默认启动进入 Fedora 文本控制台。以下硬件功能记录沿用 7.3.7 的验收，7.4.0 的复测范围见默认 boot 段。完整恢复镜像绑定本机根卷，仅供同机维护。
 
 **当前安装状态。** 维护机继续使用精简后的原 Fedora 根目录，已安装的 RPM 清单与 slim-r1 一致。另建的 slim-r1 根盘已通过离线校验，尚未写入手机或从该根盘冷启动。
 
-**默认 boot。** 音量减菜单显示 `Fedora Server 7.4.0` 和 `Fedora Server 7.3.7`，倒计时自动启动 7.4.0。IPsec 版沿用原 U-Boot 和设备树，内核构建 ID 为 `f24018bc4b65675d16ee8c303a3ceca52bfef5d4`。写入后按镜像长度读回 126,930,944 字节，与候选镜像逐字节一致，SHA-256 为 `305606a33b5e79e361ba4309edb2e1c2a520693873798133f1c94df27d4da5d7`。仅在同一台维护机上执行 `sudo head -c 126930944 /dev/disk/by-partlabel/boot | sha256sum` 比对。
+**默认 boot。** 音量减菜单显示 `Fedora Server 7.4.0` 和 `Fedora Server 7.3.7`，倒计时自动启动 7.4.0。7.4.0 仅保留 IPsec 修复版。用 `uname -v` 核对构建号 `#3`。该版沿用原 U-Boot 和设备树，内核构建 ID 为 `f24018bc4b65675d16ee8c303a3ceca52bfef5d4`。写入后按镜像长度读回 126,930,944 字节，与候选镜像逐字节一致，SHA-256 为 `305606a33b5e79e361ba4309edb2e1c2a520693873798133f1c94df27d4da5d7`。仅在同一台维护机上执行 `sudo head -c 126930944 /dev/disk/by-partlabel/boot | sha256sum` 比对。
 
 **IPsec 验收。** Fastboot RAM 试启动、写入后的普通重启和拔线冷启动均核对了内核构建 ID、173 个签名模块和[三个内建选项](#ipsec)。在手机上的两个临时网络命名空间之间用 veth 测试 ESP 传输模式，使用 AES-GCM 和手动配置的安全关联。IPv4、IPv6 各发出 3 个 ping 请求，均收到 3 个应答，两端双向 ESP 报文计数均增长。此次未测试外部 VPN 对端或 IKE 协商。开启 `verity` 的 userdata 根卷可正常读写，受保护的测试文件拒绝写入。ALSA 序列器、USB SSH、屏幕、音量键、扬声器和 Docker 服务正常，无线网关 3/3 可达。冷启动后蓝牙已上电，SELinux Enforcing，无失败的 systemd 单元。
 
-**此前的 fs-verity 版。** 启用 fs-verity 的 7.4.0 构建 ID 为 `fcd5d45d2396e0918457d2f14759d1a01ff31f76`，保留原 U-Boot、设备树和 7.3.7 回退入口。按镜像长度读回 126,664,704 字节，SHA-256 为 `3853a4361e43d1c6ee874c4121fa6c4b4389f93b9549207786ed3bb644dca440`。此镜像含本机根卷标识，仅供同机核验。可在维护机上执行 `sudo head -c 126664704 /dev/disk/by-partlabel/boot | sha256sum` 比对。
-
-**fs-verity 版验收。** Fastboot RAM 试启动、写入后的普通重启和拔线冷启动均核对了内核构建 ID 和 173 个签名模块。普通重启与拔线冷启动均从标准模块目录自动加载序列器，`aconnect -l` 可列出系统端口，MIDI 与 UMP 客户端模块均可加载。临时 ext4 卷上的测试文件成功启用 fs-verity、读取摘要、拒绝写入并在重新挂载后读出原内容。以上启动测试在 userdata 卷开启 `verity` 前完成。USB SSH、屏幕、音量键、扬声器和 Docker 服务运行，无线网关 3/3 可达。冷启动后蓝牙已上电，SELinux Enforcing，无失败的 systemd 单元。
-
-**根卷 verity。** 随后在 7.4.0 下用 e2fsprogs 1.47.4 在线开启了维护机 userdata 卷的 `verity` 特性。根卷上的临时文件成功启用保护、读取摘要并拒绝写入，重新打开后内容一致。普通文件仍可追加写入，抽查的六个已有文件摘要不变。开启后的启动验证见上方 IPsec 验收。保留的 7.3.7 未编入 fs-verity，不能依赖它读取受保护文件，其启动兼容性尚未复测。
-
-**早期 boot。** 安装含 PS_HOLD 关机修复的 U-Boot 后，从 boot 分区按镜像长度读回 126,595,072 字节，SHA-256 为 `905942f77793e92b9445d2af9993fc4a36ae0b35fa481a7ebfff1f07f863d222`。写后普通重启已确认默认进入 7.4.0、Fedora 子目录挂载及屏幕服务运行。冷启动后无失败的 systemd 单元，USB SSH 可用，无线网关 3/3 可达。两轮实机日志均记录了长按提示、松手后关机和 Tux 服务成功。冷启动记录到四条 WCD938x 耳机阻抗检测告警，板载声卡仍已注册。
+**根卷 verity。** 在 7.4.0 下用 e2fsprogs 1.47.4 在线开启了维护机 userdata 卷的 `verity` 特性。根卷上的临时文件成功启用保护、读取摘要并拒绝写入，重新打开后内容一致。普通文件仍可追加写入，抽查的六个已有文件摘要不变。开启后的启动验证见上方 IPsec 验收。保留的 7.3.7 未编入 fs-verity，不能依赖它读取受保护文件，其启动兼容性尚未复测。
 
 **早期根盘模块。** 蓝牙应答修复通过更新签名的 `hci_uart.ko` 生效。三轮普通重启均核对了加载模块的 GNU build ID，为 `866e848ef6969090804aa6f4e5effe7dd5d57391`。音频模块包中，`soundwire_qcom` 的 build ID 为 `b9de2315d3d398a9a277e90f3faf85eda99bc54b`，含耳机状态只读修正的 `snd_soc_wcd938x` 为 `621aeee1c36b0ab62fe2a676deb31bf2568fa41a`。[蓝牙模块校验](fedora.md#qca6390-串口变速与命令应答) · [耳机检测模块校验](fedora.md#j2-耳机检测控件的状态恢复)
 

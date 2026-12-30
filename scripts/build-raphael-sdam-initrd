@@ -1,0 +1,59 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+if [[ $# != 5 || ( $1 != ro && $1 != rw ) ]]; then
+    echo "Usage: $0 ro|rw R2-SOURCE R2-BUILD R2-INITRD NEW-OUTPUT-DIR" >&2
+    exit 2
+fi
+mode=$1
+tree=$(realpath -e "$2")
+build=$(realpath -e "$3")
+base=$(realpath -e "$4")
+out=$(realpath -m "$5")
+repo=$(cd "$(dirname "$0")/.." && pwd)
+src=$tree/drivers/nvmem/qcom-spmi-sdam.c
+mod=drivers/nvmem/nvmem_qcom-spmi-sdam.ko
+release=7.4.0-raphael-r2
+export ARCH=arm64 LLVM=1 LOCALVERSION=
+verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
+verify 3861f7eb77fbb7058bf48db2b3a5873d30e9a53a93eeffba2a5e8a30f5f91a35 "$src"
+verify e4c3e031c7ae05b72f5ba8213a1ebc414ffa091fa2151864028bf352b7ef61b0 "$base"
+[[ -s $build/vmlinux.o && -s $build/.config ]]
+[[ $(make -s -C "$tree" O="$build" kernelrelease) = "$release" ]]
+mkdir -- "$out"
+cd "$out"
+unmkinitramfs "$base" ram
+ko=usr/lib/modules/$release/kernel/$mod
+[[ -x ram/init && -s ram/scripts/raphaeltrial && -f ram/$ko ]]
+compile() {
+    make -s -C "$tree" O="$build" "$mod"
+    llvm-strip --strip-debug -o "$1" "$build/$mod"
+}
+compile baseline.ko
+cmp baseline.ko "ram/$ko"
+cp "$src" original.c
+trap 'cp "$out/original.c" "$src"' EXIT
+patch --batch -d "$tree" -p1 < "$repo/raphael/sdam-window.patch"
+if [[ $mode == ro ]]; then
+    patch --batch -d "$tree" -p1 < "$repo/raphael/sdam-readonly.patch"
+fi
+compile candidate.ko
+cp original.c "$src"
+trap - EXIT
+llvm-nm -u candidate.ko > symbols
+grep -qw regmap_bulk_read symbols
+if [[ $mode == ro ]]; then
+    if grep -q 'regmap.*write' symbols; then exit 1; fi
+else
+    grep -qw regmap_bulk_write symbols
+fi
+install -m644 candidate.ko "ram/$ko"
+printf '\nnvmem_qcom_spmi_sdam\n' >> ram/conf/modules
+mkdir "sdam74$mode"
+image=sdam74$mode/initrd.img
+(cd ram && find . -print0 | LC_ALL=C sort -z |
+    cpio --null --quiet -o -H newc --owner=0:0 | zstd -q -T0 -o "$out/$image")
+unmkinitramfs "$image" verify
+diff -qr --no-dereference ram verify
+sha256sum candidate.ko "$image" > SHA256SUMS
+sha256sum -c SHA256SUMS

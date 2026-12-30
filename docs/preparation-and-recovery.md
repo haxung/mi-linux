@@ -24,9 +24,27 @@
 | cmi 国行 · OS1.0.9.0.TJACNXM | [小米 CDN 下载 · cmi 中国版 TGZ](https://cdnorg.d.miui.com/OS1.0.9.0.TJACNXM/cmi_images_OS1.0.9.0.TJACNXM_20250821.0000.00_13.0_cn_071b4e417d.tgz) |
 | raphael EEA · V12.5.1.0.RFKEUXM | [小米 CDN 下载 · raphael 欧洲版 TGZ](https://cdnorg.d.miui.com/V12.5.1.0.RFKEUXM/raphael_eea_global_images_V12.5.1.0.RFKEUXM_20210626.0000.00_11.0_eea_8ee14b40c4.tgz) |
 
-工作站已有原厂包时，可优先检查 `~/downloads/`。本机缓存的 cmi 国行和 raphael EEA 原厂包可在该目录运行 `sha256sum -c xiaomi-fastboot-roms.sha256` 核对。
-
 准备好完整的 Fastboot TGZ 后，执行 `gzip -t "$ROM_TGZ"` 检查传输完整性，再用 `tar -tzf "$ROM_TGZ"` 检查目录。发布方提供摘要时一并核验。解压后应能找到线刷脚本和 images/。OTA、recovery ZIP、本项目 Linux 升级包各有用途，均不能作为 Mi Flash 的完整 ROM 目录。
+
+## 备份并校验 boot 分区
+
+在可信 recovery 或 Linux 的 root 会话中，通过 `/dev/disk/by-partlabel` 或 `/dev/block/by-name` 找到 boot。用 `readlink -f` 和 `lsblk -o NAME,SIZE,PARTLABEL,MOUNTPOINTS` 对照原厂分区表。将已核实的分区路径赋给 `BOOT_DEVICE`，将外部介质上新建的备份目录赋给 `BACKUP`，然后运行：
+
+```sh
+(
+    set -eu
+    test -b "$BOOT_DEVICE"
+    test -d "$BACKUP"
+    cd "$BACKUP"
+    test ! -e boot.before.img
+    dd if="$BOOT_DEVICE" of=boot.before.img bs=4M conv=fsync
+    test "$(wc -c < boot.before.img)" = "$(blockdev --getsize64 "$BOOT_DEVICE")"
+    sha256sum boot.before.img > boot.before.sha256
+    sha256sum -c boot.before.sha256
+)
+```
+
+复制到另一台电脑后，在备份目录再次执行 `sha256sum -c boot.before.sha256`。raphael 还需分别备份 cust、vendor 和个人根盘数据。校验刷入结果时，按镜像的实际字节数读回并计算摘要，分区末尾可能含有填充数据。
 
 ## 刷写失败后怎样恢复
 

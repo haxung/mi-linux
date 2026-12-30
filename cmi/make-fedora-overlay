@@ -22,13 +22,12 @@ while IFS= read -r -d '' ko; do
     install -Dm644 "$mods/$ko" "$dest/$ko"
 done
 
-# Validate the files that will actually ship.
 for list in fedora-modules microphone-modules; do
     while IFS= read -r module; do
         test -s "$dest/kernel/$module" || { echo "Missing Fedora board module: $module" >&2; exit 1; }
     done < "$board/$list"
 done
-# Compare the ALSA core and sequencer with the UFS module used in initramfs.
+# UFS anchors the initramfs signing key and vermagic.
 ufs="$dest/kernel/drivers/ufs/host/ufs-qcom.ko"
 magic=$(modinfo -F vermagic "$ufs")
 key=$(modinfo -F sig_key "$ufs")

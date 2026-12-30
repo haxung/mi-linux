@@ -247,7 +247,7 @@ J2 实测通过 ALSA UCM API 激活 `HiFi`，同时启用 `Speaker` 与 `Mic`，
 
 ### Fedora 原生构建 cmi-ffmpeg
 
-在 aarch64 构建根安装 rpm-build、redhat-rpm-config 和 dnf5-plugins。从 FFmpeg 上游取得 8.1.3 源码并校验其签名，FFMPEG_ARCHIVE 指向已校验的 tar.xz。准备与规格 Source1 对应的 VMAF v3.2.1 源码，VMAF_ARCHIVE 指向其 tar.gz。
+在 Fedora Server 45 aarch64 构建根安装 `rpm-build`、`redhat-rpm-config` 和 `dnf5-plugins`。将 `FFMPEG_ARCHIVE` 指向已验证上游签名的 FFmpeg 8.1.3 源码 tar.xz，`VMAF_ARCHIVE` 指向 [VMAF v3.2.1 源码](https://github.com/Netflix/vmaf/archive/refs/tags/v3.2.1.tar.gz)。
 
 ```bash
 top=$(mktemp -d)
@@ -258,11 +258,13 @@ cp cmi/ffmpeg-v4l2-nv12.patch cmi/ffmpeg-iris-mux.patch \
    cmi/ffmpeg-codec-choice.diff "$top/SOURCES/"
 cp cmi/cmi-ffmpeg.spec "$top/SPECS/"
 cp "$VMAF_ARCHIVE" "$top/SOURCES/v3.2.1.tar.gz"
+printf '5df7386911bc15fd1ca783132528748d219768ae4fc5f8e0b61184f041648092  %s\n' \
+    "$top/SOURCES/v3.2.1.tar.gz" | sha256sum -c - || exit 1
 dnf builddep "$top/SPECS/cmi-ffmpeg.spec"
 rpmbuild --define "_topdir $top" -ba "$top/SPECS/cmi-ffmpeg.spec"
 ```
 
-在 Fedora Server 45 aarch64 上使用同一份规格和上述四个补丁。构建根安装 `rpm-build`、`redhat-rpm-config`、`dnf5-plugins`，用 `dnf builddep "$top/SPECS/cmi-ffmpeg.spec"` 解析 Fedora 的构建依赖。把 [VMAF v3.2.1 源码](https://github.com/Netflix/vmaf/archive/refs/tags/v3.2.1.tar.gz)另存为 `"$top/SOURCES/v3.2.1.tar.gz"`，核对 SHA-256 为 `5df7386911bc15fd1ca783132528748d219768ae4fc5f8e0b61184f041648092`，再执行上述 `rpmbuild`。规格使用 Fedora 的 LAME、Xvid、OpenSSL 和本地编译的静态 VMAF 库。
+规格使用 Fedora 的 LAME、Xvid、OpenSSL 和本地编译的静态 VMAF 库。
 
 该 RPM 提供 `/usr/bin/cmi-ffmpeg`、指向它的 `/usr/bin/ffmpeg`、`ffprobe` 和 `ffplay`。[Iris 封装补丁](ffmpeg-iris-mux.patch)处理 MP4、MKV 文件头和编码输出缓冲，并为 H.264、HEVC 硬件编码声明板卡支持的 NV12 输入。FFmpeg 库使用 `-cmi` 后缀，与其他程序依赖的发行版库分别管理。更新时使用新构建的 cmi RPM。安装前可用 `dnf5 --assumeno install ./cmi-ffmpeg-版本.aarch64.rpm` 检查替换事务；将示例文件名改为实际产物。
 

@@ -5,9 +5,9 @@
 
 本项目将小米 10 Pro 和 Redmi K20 Pro 用作可通过 SSH 管理的 Linux 服务器。仓库提供板级补丁、镜像制作工具、恢复步骤和实机验证记录。
 
-**小米 10 Pro 国行 J2（cmi）** 默认运行 Fedora Server 45 aarch64 和 Linux 7.4.0。U-Boot 加载对应 FIT，并从 userdata 的 ext4 子目录进入 Fedora。已验证普通重启、拔线冷启动、USB SSH 和 Wi-Fi。菜单保留 Fedora Server 7.3.7。另行重建的同机恢复包 slim-r1 已通过离线校验，尚待从该根盘实机启动。[cmi 实机功能与已知问题](cmi/README.md#当前保留版)
+**小米 10 Pro 国行 J2（cmi）** 默认运行 Fedora Server 45 aarch64 和 Linux 7.4.0 [#3 IPsec 修复版](cmi/README.md#当前保留版)。U-Boot 加载对应 FIT，并从 userdata 的 ext4 子目录进入 Fedora。已验证普通重启、拔线冷启动、USB SSH 和 Wi-Fi。菜单保留 Fedora Server 7.3.7。另行重建的同机恢复包 slim-r1 已通过离线校验，尚待从该根盘实机启动。
 
-**Redmi K20 Pro（raphael）** 维护机默认运行 Debian 13.8 和 Linux `7.4.0-raphael-r2`。7.4.0 的 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试，写入默认入口后已验证普通重启。菜单保留 Debian `7.3.7-raphael-r1`。板载声卡仍可能在启动时缺失。[raphael 待办与验收](raphael/README.md#待办与验收)
+**Redmi K20 Pro（raphael）** 维护机默认运行 Debian 13.8 和 Linux `7.4.0-raphael-r2`。此前的 7.4.0 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试。默认入口已启用[原生 RTC 修复](raphael/README.md#740-r2-原生-rtc-修复)，通过普通重启和拔线冷启动。菜单保留 Debian `7.3.7-raphael-r1`。[Q6 音频补丁](raphael/README.md#扬声器音量与板载双麦)已通过重启和冷启动枚举验证。[raphael 待办与验收](raphael/README.md#待办与验收)
 
 ## 选择安装或升级路径
 
@@ -23,40 +23,33 @@
 
 ## 刷机前
 
-开始前备齐[工作站工具、原厂线刷包与恢复材料](docs/preparation-and-recovery.md)。只操作自己拥有或获授权维护且 Bootloader 已解锁的设备。
+先按[刷机准备与恢复](docs/preparation-and-recovery.md)核对授权、解锁状态、电量、工作站工具和匹配的原厂线刷包。确认能重新进入 Fastboot 或 recovery，并能按标签、容量和文件系统识别目标分区。
 
-1. **确认机型。** 准备 Linux 工作站和支持数据传输的 USB 线。让手机进入物理 Fastboot，运行 `fastboot devices`，将目标设备的序列号设为本地环境变量 `ANDROID_SERIAL`，再用 `fastboot -s "$ANDROID_SERIAL" getvar product` 核对代号。相近型号或不同面板需要单独验证。
-2. **准备恢复途径。** 保证电量充足，备好与机型及地区匹配的原厂恢复包。确认手机能再次进入 Fastboot 或 recovery，并能按标签、容量和文件系统识别目标分区。
-3. **做好离机备份。** 将个人文件、即将覆盖的分区、原启动配置和本机校准数据存到另一台设备。升级内核还应保留旧内核、模块、initrd 和 DTB。校准、基带身份和密钥分区仅供原设备恢复。
-
-<details>
-<summary>如何备份并校验 boot 分区</summary>
-
-在可信 recovery 或 Linux 的 root 会话中，通过 `/dev/disk/by-partlabel` 或 `/dev/block/by-name` 找到 boot。用 `readlink -f` 和 `lsblk -o NAME,SIZE,PARTLABEL,MOUNTPOINTS` 对照原厂分区表。将已核实的分区路径赋给 `BOOT_DEVICE`，将外部介质上新建的备份目录赋给 `BACKUP`，然后运行：
-
-```sh
-(
-    set -eu
-    test -b "$BOOT_DEVICE"
-    test -d "$BACKUP"
-    cd "$BACKUP"
-    test ! -e boot.before.img
-    dd if="$BOOT_DEVICE" of=boot.before.img bs=4M conv=fsync
-    test "$(wc -c < boot.before.img)" = "$(blockdev --getsize64 "$BOOT_DEVICE")"
-    sha256sum boot.before.img > boot.before.sha256
-    sha256sum -c boot.before.sha256
-)
-```
-
-复制到另一台电脑后，在备份目录再次执行 `sha256sum -c boot.before.sha256`。raphael 还需分别备份 cust、vendor 和个人根盘数据。校验刷入结果时，按镜像的实际字节数读回并计算摘要，分区末尾可能含有填充数据。
-
-</details>
+1. 在物理 Fastboot 运行 `fastboot devices`，将目标序列号设为本地环境变量 `ANDROID_SERIAL`，再用 `fastboot -s "$ANDROID_SERIAL" getvar product` 核对代号。相近型号或不同面板需要单独验证。
+2. [备份并校验 boot](docs/preparation-and-recovery.md#备份并校验-boot-分区)，离机保存个人文件、待覆盖分区、启动配置和本机校准数据。升级时保留旧内核、模块、initrd 和 DTB。校准、基带身份和密钥分区仅供原设备恢复。
 
 ## 启动后如何验收
 
 - **核对内核与根盘。** 通过 USB SSH 执行 `uname -r`、`findmnt -no SOURCE,FSROOT /` 和 `systemctl --failed`，确认实际运行的内核版本、根分区及服务状态。
 - **单独验证 Wi-Fi。** 用 `ip -4 route show default dev wlan0` 查看无线网关，再执行 `ping -I wlan0 -c 3 网关地址`，确保测试流量经无线接口发出。
 - **分别测试重启与冷启动。** 普通重启后拔掉所有线。两机按住电源键约 3 秒，看到 `Release POWER to shut down` 后松手。确认熄屏，等约 30 秒再按键开机，复核内核和网络。[按键与电源验收](docs/phone-interaction-spec.md)
+
+## 升级板级内核
+
+在 Linux 工作站准备[内核构建依赖](docs/preparation-and-recovery.md#按任务准备工具)以及 curl、tar 和 xz。使用可信渠道取得 Linux 源码归档的 SHA-256，调用[下载与构建脚本](scripts/download-build-kernel)：
+
+```sh
+scripts/download-build-kernel both "$VERSION" "$SOURCE_SHA256" "$BUILD_OUT"
+```
+
+`VERSION` 填三段版本号，例如 `7.3.7` 或 `7.4.0`。目标可用 `both`、`cmi-fedora`、`raphael` 或基础版 `cmi`。脚本保留校验后的归档、补丁后源码和构建产物，`JOBS` 控制并发。已有干净源树可用 [scripts/build-kernel](scripts/build-kernel)。脚本从 [cmi/config](cmi/config) 或 [raphael/config](raphael/config) 读取配置，保留显式禁用项，通过 `olddefconfig` 生成完整的 `build/.config`。手册以 7.3.7 为构建基线，维护机的 7.4.0 使用单独移植的板级补丁。
+
+按机型手册制作双入口，默认启动候选，菜单保留已验收版。RAM 试启动时保留三版文件及旧 boot 备份，并测试默认和回退两个入口。切换默认 boot 后，分别验收重启与拔线冷启动。核对现役入口和恢复备份的引用后，可清理最早一版独占的模块及启动文件。
+
+将 `BUILD_OUT` 指向仓库外或 `out/` 下尚不存在的目录。`both` 会解包两份独立源树，单机升级只选对应目标即可。验收后可清理能重新生成的构建目录，并保留部署与回退所需的镜像、模块、摘要和备份。
+
+- [cmi 升级与回退](cmi/README.md#已有-linux-的升级与模块回退)
+- [raphael 双入口构建](raphael/README.md#构建并保留两个内核入口)
 
 ## 反馈问题
 
@@ -69,20 +62,3 @@
 这是社区维护的实验性移植。写错机型或分区、写入时断电，都可能导致数据丢失、设备无法启动，甚至需要专业维修。充电、散热、无线和关机行为也可能随硬件及固件而异。请自行评估风险。项目按现状提供，在适用法律允许的范围内不作担保。厂商和上游项目均未为本移植提供官方支持。
 
 项目原创中文文档和标注 MIT 的文件采用 MIT 许可证。复制或分发这些材料或其中的实质性部分时，请保留版权与许可声明。内核驱动、设备树和第三方补丁的署名与许可见各组件说明。[MIT 许可证](LICENSE) · [组件来源与许可](SOURCES.md) · [cmi 设备树参考来源与署名](SOURCES.md#cmi-设备树差分的来源)
-
-## 升级板级内核
-
-在 Linux 工作站准备对应机型手册列出的 LLVM 构建依赖，以及 curl、tar 和 xz。使用可信渠道取得 Linux 源码归档的 SHA-256，调用[下载与构建脚本](scripts/download-build-kernel)：
-
-```sh
-scripts/download-build-kernel both "$VERSION" "$SOURCE_SHA256" "$BUILD_OUT"
-```
-
-`VERSION` 填三段版本号，例如 `7.3.7` 或 `7.4.0`。目标可用 `both`、`cmi-fedora`、`raphael` 或基础版 `cmi`。脚本保留校验后的归档、补丁后源码和构建产物，`JOBS` 控制并发。已有源树可用 `scripts/build-kernel`。手册以 7.3.7 为构建基线，维护机的 7.4.0 使用单独移植的板级补丁。
-
-按机型手册制作双入口，默认启动候选，菜单保留已验收版。RAM 试启动时保留三版文件及旧 boot 备份，并测试默认和回退两个入口。切换默认 boot 后，分别验收重启与拔线冷启动。核对现役入口和恢复备份的引用后，可清理最早一版独占的模块及启动文件。
-
-构建输出放在仓库外或 `out/`。验收后可清理能重新生成的构建目录，并保留部署与回退所需的镜像、模块、摘要和备份。
-
-- [cmi 升级与回退](cmi/README.md#已有-linux-的升级与模块回退)
-- [raphael 双入口构建](raphael/README.md#构建并保留两个内核入口)

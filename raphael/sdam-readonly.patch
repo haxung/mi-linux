@@ -1,0 +1,20 @@
+--- a/drivers/nvmem/qcom-spmi-sdam.c
++++ b/drivers/nvmem/qcom-spmi-sdam.c
+@@ -81,7 +81,7 @@
+ 	return rc;
+ }
+ 
+-static int sdam_write(void *priv, unsigned int offset, void *val,
++static int __maybe_unused sdam_write(void *priv, unsigned int offset, void *val,
+ 				size_t bytes)
+ {
+ 	struct sdam_chip *sdam = priv;
+@@ -168,7 +168,7 @@
+ 				     sdam_regmap_config.max_register + 1);
+ 	sdam->sdam_config.word_size = 1;
+ 	sdam->sdam_config.reg_read = sdam_read;
+-	sdam->sdam_config.reg_write = sdam_write;
++	/* Read-only trial: omit reg_write even for in-kernel callers. */
+ 	sdam->sdam_config.priv = sdam;
+ 
+ 	nvmem = devm_nvmem_register(&pdev->dev, &sdam->sdam_config);
