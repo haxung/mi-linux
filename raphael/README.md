@@ -2,7 +2,7 @@
 
 构建 U-Boot、首屏和控制台字体前，请安装 Pillow，执行 `export JETBRAINS_TTF="$TTF"`，其中 `TTF` 指向 JetBrains Mono v2.304 Regular 的绝对路径。部署关机画面前，在工作站运行 `scripts/raphael-boot-art font "$TTF" /tmp/menu-ascii-16x32.bin`，再把生成文件复制到手机的私有目录，在手机上将 `MENU_FONT` 设为该文件的绝对路径。
 
-Redmi K20 Pro 维护机运行 Debian 13.8，默认内核为 Linux `7.4.0-raphael-r2`。按住音量减打开 U-Boot 菜单，可选择 `Debian 7.4.0-r2-sdam-rw` 或 `Debian 7.3.7-raphael-r1`。默认入口已启用[原生 RTC 修复](#740-r2-原生-rtc-修复)。此前的 7.4.0 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试。维护机已启用 Q6 音频补丁。[板载音频](#扬声器音量与板载双麦) · [操作前准备与原厂恢复](../docs/preparation-and-recovery.md)
+Redmi K20 Pro 维护机运行 Debian 13.8，默认内核为 Linux `7.4.0-raphael-r2`。按住音量减打开 U-Boot 菜单，可选择 `Debian 7.4.0-r2-sdam-rw` 或 `Debian 7.3.7-raphael-r1`。7.4.0 仅保留包含[原生 RTC 修复](#740-r2-原生-rtc-修复)和 [Q6 声卡修复](#扬声器音量与板载双麦)的版本。此前的 RAM 候选通过 Wi-Fi、Vulkan 和 1080p30 视频测试。[操作前准备与原厂恢复](../docs/preparation-and-recovery.md)
 
 ## 待办与验收
 
@@ -27,7 +27,7 @@ SIM 蜂窝数据按当前范围跳过。
 | 位置 | 当前布局及回退所需文件 |
 |---|---|
 | `boot` | Android boot v0 封装的 U-Boot，默认启动 7.4.0，菜单可选 7.3.7。工作站另有升级前的完整 128 MiB 分区备份。 |
-| `vendor` | 7.4.0 使用 `/linux-7.4.0/linux.efi`、`/linux-7.4.0/raphael.dtb` 和 `/sdam74rw/initrd.img`。保留旧 boot 引用的 `/linux-7.4.0/initrd.img` 用于回退。7.3.7 使用 `/trial737/drmva01.efi`、`/trial737/venus01.dtb` 和 `/debian13trial/initrd.img`。 |
+| `vendor` | 7.4.0 使用 `/linux-7.4.0/linux.efi`、`/linux-7.4.0/raphael.dtb` 和 `/sdam74rw/initrd.img`。原 `/linux-7.4.0/initrd.img` 仅作离线重建输入。7.3.7 使用 `/trial737/drmva01.efi`、`/trial737/venus01.dtb` 和 `/debian13trial/initrd.img`。 |
 | `userdata` | 根为 `/var/lib/raphael-debian-trial/root`，内含板级固件、服务及 `/lib/modules/` 下的 `7.4.0-raphael-r2`、`7.3.7-raphael-r1`。U-Boot 按 GPT 分区名找到 userdata 并传递该卷的 UUID，initrd 根据 `boot=raphaeltrial` 切根。 |
 
 从仓库根目录使用全新的 Linux v7.3.7 源树和输出目录构建：
@@ -158,7 +158,9 @@ RAPHAEL_FALLBACK_INITRD_FILE="$PREVIOUS_INITRD" \
 
 `qcom-spmi-sdam.c` 从 0x40 开始检查 128 字节的窗口，设备树的地址相对外设基址。7.4 的 NVMEM 核心先用提供者上报的长度 128 检查，导致 [0xbc, 0xc0) 被拒绝。[窗口补丁](sdam-window.patch)向核心报告窗口的结束位置，最多到寄存器空间末尾。此机上报 192，实际窗口仍为 [0x40, 0xc0)。保留驱动的地址、长度和只读寄存器检查，未改 NVMEM 核心、原偏移地址或 PMIC 时钟写权限。
 
-### 重建试验镜像
+### 重建 RTC 试验镜像
+
+**此流程只验证 RTC。** 生成的通用 boot 不含 [Q6 声卡修复](#扬声器音量与板载双麦)，请勿用它覆盖现役 boot。
 
 需要与维护机匹配的 Linux 7.4.0 r2 板级源码和构建目录的独立副本（含 `.config`、`vmlinux.o` 和已准备的构建工具），以及原 vendor 的 `/linux-7.4.0/initrd.img` 离机副本。仓库内 7.3.7 补丁不能替代这些输入。使用 LLVM 19.1.7 无后缀工具、GNU make、patch、initramfs-tools-core、cpio 和 zstd。[构建脚本](../scripts/build-raphael-sdam-initrd)先比对原始模块，临时修改独立源树，重编同名模块，加入早期加载清单，再解包检查。脚本会更新构建目录，不要将其中的模块直接安装到根盘。
 
@@ -200,8 +202,6 @@ chronyc tracking
 ```
 
 维护机先从 RAM 验证只读和读写两版，分别上报 `444 192` 和 `644 192`。Chrony 校时后，小于 30 秒的偏移变化可能延迟写回。再次从 RAM 启动读写版，确认单元已更新、联网前 RTC 恢复 UTC。写入 boot 后普通重启和拔线冷启动均保留偏移。
-
-以上流程只重建 RTC 修复。维护机后来在 boot 中加入[音频补丁](#扬声器音量与板载双麦)，沿用原读写版 initrd。
 
 ## 自建 U-Boot 临时直启 Debian
 
