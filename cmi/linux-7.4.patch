@@ -1,0 +1,19 @@
+SPDX-License-Identifier: GPL-2.0-only
+2026-12-31: Adapt the cmi board changes to Linux 7.4.0.
+
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -419,4 +419,5 @@
+ 
+ #ifdef CONFIG_DRM_MSM_MDSS
++int msm_mdss_reset(struct device *dev, bool phy_ready);
+ void msm_mdss_register(void);
+ void msm_mdss_unregister(void);
+--- a/drivers/soc/qcom/qcom_pd_mapper.c
++++ b/drivers/soc/qcom/qcom_pd_mapper.c
+@@ -659,4 +659,5 @@
+ 	{ .compatible = "qcom,sm8150", .data = sm8150_domains, },
+ 	{ .compatible = "qcom,sm8250", .data = sm8250_domains, },
++	{ .compatible = "qcom,kona", .data = sm8250_domains, },
+ 	{ .compatible = "qcom,sm8350", .data = sm8350_domains, },
+ 	{ .compatible = "qcom,sm8450", .data = sm8350_domains, },

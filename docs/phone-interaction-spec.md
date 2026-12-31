@@ -8,7 +8,7 @@
 | Linux 关机 | 按住电源键约 3 秒，看到 `Release POWER to shut down` 后松手。黑屏时会先亮屏，提前松手按短按处理。松手后系统请求关机，显示 Tux。 |
 | 提示音 | 开机三声升调，关机或重启三声降调。外部电源插入两声升调，拔出两声降调。缺卡时可继续启动和关机。 |
 
-关机提示与各自 U-Boot 共用 JetBrains Mono 点阵。[cmi](../cmi/README.md) 用 24×48 字形和 framebuffer，[raphael](../raphael/README.md#电源键与关机提示) 用 16×32 字形，关机画面由 Plymouth 显示。raphael 的[关机顺序](../raphael/README.md#关机采集与服务顺序)取决于声卡和 SLIMbus 状态。
+关机提示与各自 U-Boot 共用 JetBrains Mono 点阵。[cmi](../cmi/README.md) 用 24×48 字形和 framebuffer，[raphael](../raphael/debian.md#电源键与关机提示) 用 16×32 字形，关机画面由 Plymouth 显示。raphael 的[关机顺序](../raphael/debian.md#关机采集与服务顺序)取决于声卡和 SLIMbus 状态。
 
 ## 实机验收
 

@@ -1,0 +1,89 @@
+SPDX-License-Identifier: GPL-2.0-only
+2026-12-31: Adapt the raphael board changes to Linux 7.4.0.
+
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -409,4 +409,10 @@
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-sony-xperia-kumano-bahamut.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-sony-xperia-kumano-griffin.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-google-flame.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-oneplus-guacamole.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-oneplus-hotdogb.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-xiaomi-cepheus.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-xiaomi-nabu.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-xiaomi-raphael.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-hdk.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-mtp.dtb
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -421,4 +421,7 @@
+ 	unsigned int count = 0;
+ 	int ret = -ENOMEM;
++
++	if (venus_iova_reserved(dev, start, size))
++		return 0;
+ 
+ 	state = devm_kzalloc_objs(dev, *state, BITS_PER_TYPE(dma_addr_t) + 1);
+@@ -1303,4 +1306,40 @@
+ #endif
+ 
++#if (!IS_ENABLED(CONFIG_VIDEO_QCOM_IRIS))
++/* Conservative no-system-cache vote from the downstream bus ceiling. */
++static const struct bw_tbl sm8150_bw_table[] = {
++	{ 0, 6533000, 0, 6533000, 0 },
++};
++
++static const struct venus_resources sm8150_res = {
++	.bw_tbl_enc = sm8150_bw_table,
++	.bw_tbl_enc_size = ARRAY_SIZE(sm8150_bw_table),
++	.bw_tbl_dec = sm8150_bw_table,
++	.bw_tbl_dec_size = ARRAY_SIZE(sm8150_bw_table),
++	.clks = { "iface", "vcodec0_bus", "cvp_bus", "core",
++		  "vcodec0_core", "cvp_core", "bus" },
++	.clks_num = 7,
++	.resets = { "bus", "core", "vcodec0", "cvp" },
++	.resets_num = 4,
++	.vcodec_pmdomains = (const char *[]) { "venus", "vcodec0", "cvp" },
++	.vcodec_pmdomains_num = 3,
++	.opp_pmdomain = (const char *[]) { "mmcx" },
++	.vcodec_num = 1,
++	.max_load = 3916800,
++	.hfi_version = HFI_VERSION_4XX,
++	.vpu_version = VPU_VERSION_IRIS1,
++	.num_vpp_pipes = 2,
++	.vmem_id = VIDC_RESOURCE_NONE,
++	.dma_mask = 0xe0000000 - 1,
++	.cp_start = 0,
++	.cp_size = 0x25800000,
++	.cp_nonpixel_start = 0x1000000,
++	.cp_nonpixel_size = 0x24800000,
++	.fwname = "qcom/sm8150/venus.mbn",
++	.dec_nodename = "video-decoder",
++	.enc_nodename = "video-encoder",
++};
++#endif
++
+ static const struct of_device_id venus_dt_match[] = {
+ 	{ .compatible = "qcom,msm8916-venus", .data = &msm8916_res, },
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -977,7 +977,5 @@
+ 	struct power_supply_desc *desc;
+ 	struct smb_chip *chip;
+-	unsigned int charge_enable;
+-	unsigned int float_voltage_sel;
+-	int float_voltage_uv;
++	const struct smb_match_data *match_data;
+ 	int rc, irq;
+ 
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -947,4 +947,8 @@
+ 	rproc->has_iommu = of_property_present(pdev->dev.of_node, "iommus");
+ 	rproc->auto_boot = desc->auto_boot;
++	if (of_machine_is_compatible("xiaomi,raphael") &&
++	    of_device_is_compatible(pdev->dev.of_node, "qcom,sm8150-adsp-pas") &&
++	    device_property_read_bool(&pdev->dev, "xiaomi,defer-adsp-boot"))
++		rproc->auto_boot = false;
+ 	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
+ 

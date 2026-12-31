@@ -1,0 +1,44 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+umask 077
+export PATH="$PATH:/usr/sbin:/sbin" LC_ALL=C
+[[ $# = 3 ]] || { echo "Usage: $0 SDAM-INITRD Q6CORE.ko NEW-OUTPUT-DIR" >&2; exit 2; }
+initrd=$(realpath -e -- "$1")
+module=$(realpath -e -- "$2")
+out=$(realpath -m -- "$3")
+mkdir -- "$out"
+cd "$out"
+stage=$(mktemp -d "$out/stage.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cp -- "$initrd" "$stage/initrd"
+cp -- "$module" "$stage/q6core.ko"
+cd "$stage"
+release=7.4.0-raphael-r2
+[[ $(modinfo -F name q6core.ko) = q6core ]]
+[[ $(modinfo -F vermagic q6core.ko) = "$release "*aarch64* ]]
+modinfo -F parm q6core.ko | grep -q '^skip_version:.*(bool)'
+unmkinitramfs initrd ram
+order=scripts/init-top/ORDER
+[[ -x ram/init && -x ram/usr/bin/insmod && -f ram/scripts/raphaeltrial ]]
+[[ -d ram/usr/lib/modules/$release && -s ram/$order && ! -e ram/q6core.ko ]]
+grep -Fxq nvmem_qcom_spmi_sdam ram/conf/modules
+grep -q '^/scripts/init-top/udev ' "ram/$order"
+if grep -q q6core "ram/$order"; then exit 1; fi
+mkdir -p scripts/init-top
+{
+    echo '/usr/bin/insmod /q6core.ko skip_version=1 || echo "Q6 early load failed" >/dev/kmsg'
+    cat "ram/$order"
+} > "$order"
+sh -n "$order"
+chmod 644 q6core.ko "$order"
+touch -d @0 q6core.ko "$order"
+printf '%s\n' q6core.ko "$order" | cpio --quiet --reproducible -o -H newc --owner=0:0 > overlay.cpio
+(( (($(stat -c %s initrd) + 3) & ~3) + $(stat -c %s overlay.cpio) <= 128 * 1024 * 1024 ))
+sha256sum initrd q6core.ko overlay.cpio > "$out/inputs.sha256"
+awk 'NR == 1 {print $1}' "$out/inputs.sha256" | xxd -r -p > initrd_sha
+{
+    xxd -i initrd_sha
+    xxd -i overlay.cpio | sed 's/overlay_cpio/q6_overlay/g'
+} | sed -e '/^unsigned int .*_len/d' -e 's/^unsigned char/static const unsigned char/' > "$out/data.h"
+mv overlay.cpio "$out/"

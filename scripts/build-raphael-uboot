@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 
-if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --usb-log ) ]]; then
-    echo "Usage: $0 PINNED-UBOOT.tar.gz NEW-OUTPUT-DIRECTORY [--usb-log]" >&2
+if ! { [[ $# = 2 ]] || [[ $# = 3 && ${3:-} = --usb-log ]] ||
+       [[ $# = 5 && ${3:-} = --q6 ]]; }; then
+    echo "Usage: $0 PINNED-UBOOT.tar.gz NEW-OUTPUT-DIRECTORY [--usb-log | --q6 SDAM-INITRD Q6CORE.ko]" >&2
     exit 2
 fi
 dtb_file=${RAPHAEL_DTB_FILE:-/trial737/raphael.dtb}
@@ -49,7 +50,17 @@ out=$(realpath -m "$2")
 repo=$(cd "$(dirname "$0")/.." && pwd)
 digest=88f49694e5f0eeef7e46fe0de02c2bb36273b71041e52aff39147d5c8317e2f7
 printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
+if [[ ${3:-} = --q6 ]]; then
+    umask 077
+    [[ -n ${RAPHAEL_INITRD_FILE:-} && $initrd_file != "$fallback_initrd" ]] || {
+        echo "Set an explicit primary initrd path distinct from the fallback" >&2
+        exit 2
+    }
+fi
 mkdir "$out"
+if [[ ${3:-} = --q6 ]]; then
+    "$repo/scripts/make-raphael-q6-overlay" "$4" "$5" "$out/q6"
+fi
 mkdir "$out/src"
 tar -xzf "$archive" --strip-components=1 -C "$out/src"
 cd "$out/src"
@@ -66,6 +77,16 @@ if [[ -n $fallback_kernel ]]; then
 bootmenu_1=$fallback_label=setenv menu_arg raphael.uboot_menu=volume-down; run previous_debian; setenv menu_retry 1
 previous_debian=setenv kernel_file $fallback_kernel; setenv dtb_file $fallback_dtb; setenv initrd_file $fallback_initrd; run direct_boot; setenv kernel_file $kernel_file; setenv dtb_file $dtb_file; setenv initrd_file $initrd_file
 EOF
+fi
+if [[ ${3:-} = --q6 ]]; then
+    install -m644 "$repo/raphael/uboot-q6.c" cmd/raphael_q6.c
+    printf '\nobj-y += raphael_q6.o\n' >> cmd/Makefile
+    {
+        printf '#define Q6_INITRD "%s"\n' "$initrd_file"
+        cat "$out/q6/data.h"
+    } > cmd/raphael-q6-data.h
+    sed -i '/^read_initrd=/s/setenv rd_size ${filesize}$/raphael_q6/' "$envfile"
+    grep -q '^read_initrd=.*&& raphael_q6$' "$envfile"
 fi
 install -m 644 "$repo/raphael/uboot-menu-key.c" cmd/raphael_menu_key.c
 printf '\nobj-y += raphael_menu_key.o\n' >> cmd/Makefile
@@ -90,6 +111,7 @@ make qcom_defconfig qcom-phone.config raphael-phone.config
     --enable CMD_PART --enable CMD_FS_UUID --enable CMD_EXT4 \
     --enable CMD_FS_GENERIC --enable CMD_ITEST --enable CMD_BOOTEFI_BINARY \
     --enable EFI_LOAD_FILE2_INITRD
+if [[ ${3:-} = --q6 ]]; then ./scripts/config --enable SHA256; fi
 make olddefconfig
 for opt in DM_RNG RNG_MSM EFI_RNG_PROTOCOL BUTTON_CMD BUTTON_QCOM_PMIC BUTTON_KEYBOARD BUTTON_REMAP_PHONE_KEYS CMD_BUTTON CMD_BOOTMENU CMD_POWEROFF SYSRESET_CMD_POWEROFF SYSRESET_PSCI CHARSET VIDEO_ANSI CMD_VIDCONSOLE VIDEO_FONT_16X32 CMD_CLS CMD_SLEEP LIB_UUID PHYS_64BIT CMD_SCSI CMD_PART CMD_FS_UUID CMD_FS_GENERIC CMD_EXT4 CMD_ITEST CMD_BOOTEFI_BINARY EFI_LOAD_FILE2_INITRD; do
     grep -qx "CONFIG_${opt}=y" .config || { echo "Missing CONFIG_${opt}" >&2; exit 1; }

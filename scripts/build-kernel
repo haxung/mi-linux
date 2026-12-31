@@ -19,15 +19,38 @@ cp "$src/config" "$out/build/.config"
     # Keep git apply inside the unpacked source tree.
     export GIT_CEILING_DIRECTORIES="$(dirname "$tree")"
     if [[ $device = raphael ]]; then
-        gzip -dc "$src/raphael-board.patch.gz" | git apply --check -
-        gzip -dc "$src/raphael-board.patch.gz" | git apply -
+        if [[ $version = 7.4.0 ]]; then
+            # Three hunks need new context. Keep all other changes in the pinned board patch.
+            board=$src/raphael-board.patch.gz
+            echo "628b7b6867e20dd0364f39eb22b791c31c46b6ce6ec5fd362c9538c731e9d217  $board" | sha256sum -c -
+            gzip -dc "$board" | LC_ALL=C awk '
+                /^diff --git / {file=$4; skip=0}
+                /^@@ / {
+                    skip=(file=="b/drivers/media/platform/qcom/venus/core.c" && ($2=="-394,6" || $2=="-1230,6")) ||
+                         (file=="b/drivers/power/supply/qcom_smbx.c" && $2=="-956,9")
+                    count+=skip
+                }
+                !skip
+                END {if (count!=3) exit 1}
+            ' | git apply --exclude=Documentation/devicetree/bindings/media/qcom,venus-common.yaml \
+                --exclude=arch/arm64/boot/dts/qcom/Makefile -
+            git apply "$src/linux-7.4.patch"
+        else
+            gzip -dc "$src/raphael-board.patch.gz" | git apply --check -
+            gzip -dc "$src/raphael-board.patch.gz" | git apply -
+        fi
         for patch in adreno-va-layout.patch venus-buffer-counts.patch venus-decoder-source-change.patch venus-iris-version.patch; do
             git apply "$src/$patch"
         done
         cat "$src/firmware-layout.dtsi" "$src/venus-encoder-iova.dtsi" >> arch/arm64/boot/dts/qcom/sm8150-xiaomi-raphael.dts
         exit 0
     fi
-    patches=("$src/board.patch")
+    if [[ $version = 7.4.0 ]]; then
+        git apply --exclude=drivers/gpu/drm/msm/msm_drv.h "$src/board.patch"
+        patches=("$src/linux-7.4.patch")
+    else
+        patches=("$src/board.patch")
+    fi
     if [[ $device = cmi-fedora ]]; then
         for patch in speakers-sm8250 q6afe-unvote-ack q6afe-vote-response \
                      soundwire-sm8250-port-count soundwire-stream-word-length \
@@ -35,6 +58,7 @@ cp "$src/config" "$out/build/.config"
                      qrtr-hello-before-announcement hci-serdev-close qca6390-setup-wake-ack \
                      qca6390-baudrate-flow qca6390-baudrate-complete \
                      iris-gen1-encoder-size rtc-pm8150-offset; do
+            if [[ $version = 7.4.0 && $patch = hci-serdev-close ]]; then continue; fi
             patches+=("$src/$patch.patch")
         done
     fi
@@ -46,6 +70,11 @@ release=$version
 if [[ $device = raphael ]]; then release+=-raphael-r2; fi
 makek olddefconfig
 [[ $(make -s -C "$tree" O="$out/build" kernelrelease) = "$release" ]]
+if [[ $device = cmi-fedora && $version = 7.4.0 ]]; then
+    for option in FS_VERITY XFRM_USER INET_ESP INET6_ESP XFRM_ESP; do
+        grep -Fx "CONFIG_$option=y" "$out/build/.config"
+    done
+fi
 if [[ $device = raphael ]]; then
     makek vmlinuz.efi modules qcom/sm8150-xiaomi-raphael.dtb
     makek INSTALL_MOD_PATH="$out/install" INSTALL_MOD_STRIP=1 modules_install
@@ -57,6 +86,12 @@ else
         mapfile -t targets < <(LC_ALL=C sort -u "$src/targets" "$src/fedora-modules" "$src/microphone-modules")
     else
         mapfile -t targets < "$src/targets"
+    fi
+    if [[ $version = 7.4.0 ]]; then
+        grep -Fxq CONFIG_DRM_KMS_HELPER=y "$out/build/.config"
+        grep -Fxq CONFIG_QCOM_QMI_TMD=m "$out/build/.config"
+        targets+=(drivers/soc/qcom/qmi_tmd.ko)
+        mapfile -t targets < <(printf '%s\n' "${targets[@]}" | grep -vxF drivers/gpu/drm/drm_kms_helper.ko)
     fi
     makek "${targets[@]}"
     dest="$out/install/lib/modules/$version"

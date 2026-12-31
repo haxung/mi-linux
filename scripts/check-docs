@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Check local Markdown links and parse fenced sh/bash examples without running them."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+from textwrap import dedent
+from urllib.parse import unquote, urlsplit
+
+root = Path(__file__).resolve().parents[1]
+files = subprocess.check_output(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
+).decode().split("\0")
+paths = {root / name for name in files if name and (root / name).is_file()}
+headings = {}
+links = []
+errors = []
+blocks = 0
+
+for page in sorted(p for p in paths if p.suffix == ".md"):
+    anchors = headings[page] = set()
+    fence = None
+    for number, line in enumerate(page.read_text().splitlines(), 1):
+        location = f"{page.relative_to(root)}:{number}"
+        if fence is not None:
+            if line.strip() != "```":
+                code.append(line)
+                continue
+            if fence in ("sh", "bash"):
+                blocks += 1
+                check = subprocess.run([fence, "-n"], text=True, stderr=subprocess.PIPE,
+                                       input=dedent("\n".join(code)) + "\n")
+                if check.returncode:
+                    errors.append(f"{start}: {check.stderr.strip()}")
+            fence = None
+        elif line.lstrip().startswith("```"):
+            start, fence, code = location, line.strip()[3:].strip(), []
+        elif title := re.match(r"^#{1,6} +(.+)", line):
+            base = re.sub(r"[^\w -]", "", title[1].lower()).replace(" ", "-")
+            slug = base
+            index = 0
+            while slug in anchors:
+                index += 1
+                slug = f"{base}-{index}"
+            anchors.add(slug)
+        if fence is None:
+            for url in re.findall(r"\]\(([^)\s]+)\)", line):
+                if not urlsplit(url).scheme and not url.startswith("//"):
+                    links.append((page, location, url))
+    if fence is not None:
+        errors.append(f"{start}: 未关闭的代码块")
+
+for page, location, url in links:
+    link = urlsplit(url)
+    target = (page.parent / unquote(link.path)).resolve() if link.path else page
+    if target not in paths:
+        errors.append(f"{location}: 找不到仓库文件 {url}")
+    elif link.fragment and unquote(link.fragment) not in headings.get(target, set()):
+        errors.append(f"{location}: 找不到标题 {url}")
+
+print(f"{len(headings)} 份文档，{len(links)} 个相对链接，{blocks} 个 Shell 示例")
+if errors:
+    sys.exit("\n".join(errors))

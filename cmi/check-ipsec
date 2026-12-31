@@ -1,0 +1,57 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+set +x
+export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"
+[[ $# = 0 ]] || { echo "Usage: $0" >&2; exit 2; }
+for tool in ip ping openssl zgrep awk; do command -v "$tool" >/dev/null; done
+for opt in XFRM_USER INET_ESP INET6_ESP; do
+    zgrep -x "CONFIG_$opt=y" /proc/config.gz
+done
+
+# Only delete namespaces created in this run.
+left=cmi-esp-$$-a
+right=cmi-esp-$$-b
+ip netns add "$left"
+trap 'ip netns del "$left"' EXIT
+ip netns add "$right"
+trap 'ip netns del "$right"; ip netns del "$left"' EXIT
+ip -n "$left" link add a type veth peer name b netns "$right"
+for ns in "$left" "$right"; do ip -n "$ns" link set lo up; done
+ip -n "$left" link set a up
+ip -n "$right" link set b up
+
+add_direction() {
+    local sender=$1 receiver=$2 src=$3 dst=$4 spi=$5 key ns
+    local pair=(src "$src" dst "$dst")
+    local sa=("${pair[@]}" proto esp spi "$spi" mode transport)
+    key=$(openssl rand -hex 20)
+    for ns in "$sender" "$receiver"; do
+        printf 'xfrm state add %s aead rfc4106(gcm(aes)) 0x%s 128\n' "${sa[*]}" "$key" |
+            ip -n "$ns" -batch -
+    done
+    ip -n "$sender" xfrm policy add "${pair[@]}" dir out tmpl "${sa[@]}" level required
+    ip -n "$receiver" xfrm policy add "${pair[@]}" dir in tmpl "${sa[@]}" level required
+}
+
+check_family() {
+    local family=$1 x=$2 y=$3 ns spi
+    add_direction "$left" "$right" "$x" "$y" "0x10${family}1"
+    add_direction "$right" "$left" "$y" "$x" "0x10${family}2"
+    ip netns exec "$left" ping -"$family" -n -c 3 -i 0.25 -W 2 "$y" |
+        grep -F '3 received'
+    for ns in "$left" "$right"; do
+        for spi in "0x10${family}1" "0x10${family}2"; do
+            ip -n "$ns" -"$family" -s xfrm state list proto esp spi "$spi" nokeys |
+                awk '/\(packets\)/ {if ($2+0 >= 3) ok++} END {exit ok != 1}'
+        done
+    done
+    echo "IPv$family ESP bidirectional verified"
+}
+
+ip -n "$left" addr add 192.0.2.1/30 dev a
+ip -n "$right" addr add 192.0.2.2/30 dev b
+check_family 4 192.0.2.1 192.0.2.2
+ip -n "$left" -6 addr add 2001:db8::1/64 dev a nodad
+ip -n "$right" -6 addr add 2001:db8::2/64 dev b nodad
+check_family 6 2001:db8::1 2001:db8::2

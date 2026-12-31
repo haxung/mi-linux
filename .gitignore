@@ -37,3 +37,18 @@ wpa_supplicant*.conf
 /build/
 *.img.*
 *.ext4.*
+
+# Reader-supplied ROMs, fonts and locally generated boot payloads
+*.tgz
+*.bin
+*.mbn
+*.elf
+*.mdt
+*.dtb
+*.dtbo
+*.ttf
+*.cpio
+*.psf
+*.psf.gz
+**/q6/data.h
+raphael-q6-data.h
